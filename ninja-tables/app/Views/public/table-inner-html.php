@@ -26,7 +26,9 @@ $ninja_tables_execute_shortcodes = isset($execute_shortcodes) ? (bool)$execute_s
             $ninja_tables_colspan = 'colspan="' . $ninja_tables_counter . '"';
             $ninja_tables_scope = 'colgroup';
         }
-        $ninja_tables_header_row = '<th scope="' . $ninja_tables_scope . '" ' . $ninja_tables_colspan . ' class="' . implode(' ', (array)$ninja_tables_table_column['classes']) . ' ' . $ninja_tables_table_column['breakpoints'] . '">' . do_shortcode($ninja_tables_table_column['title']) . '</th>' . $ninja_tables_header_row;
+        // Classes and breakpoints are column settings: escape them so a quote can't leave the attribute.
+        $ninja_tables_th_class = implode(' ', (array)$ninja_tables_table_column['classes']) . ' ' . $ninja_tables_table_column['breakpoints'];
+        $ninja_tables_header_row = '<th scope="' . $ninja_tables_scope . '" ' . $ninja_tables_colspan . ' class="' . esc_attr($ninja_tables_th_class) . '">' . do_shortcode($ninja_tables_table_column['title']) . '</th>' . $ninja_tables_header_row;
         ?>
         <?php $ninja_tables_counter = 1; endforeach; ?>
     <?php ninjaTablesPrintSafeVar($ninja_tables_header_row); // the $header_row html attributes from admins are already escaped and sanitized ?>
@@ -49,7 +51,7 @@ if ($table_rows && count($ninja_tables_table_columns)):
         $ninja_tables_row_class = 'ninja_table_row_' . $ninja_tables_row_index;
         $ninja_tables_row_class .= ' nt_row_id_' . $ninja_tables_rowId;
         ?>
-        <tr data-row_id="<?php echo esc_attr($ninja_tables_rowId); ?>" class="<?php echo esc_attr($ninja_tables_row_class); ?>">
+        <tr data-row_id="<?php echo esc_attr($ninja_tables_rowId); ?>" class="<?php echo esc_attr($ninja_tables_row_class); ?>"<?php if (!empty($ninja_tables_table_row['___details_url___'])) : ?> data-details_url="<?php echo esc_url($ninja_tables_table_row['___details_url___']); ?>"<?php endif; ?>>
             <?php
             $ninja_tables_colSpanCounter = 1; // Make the colspan counter 1 at first
             foreach ($ninja_tables_table_columns as $ninja_tables_index => $ninja_tables_table_column) {

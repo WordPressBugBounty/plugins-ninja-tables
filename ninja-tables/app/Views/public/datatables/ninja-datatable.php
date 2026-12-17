@@ -8,7 +8,7 @@ if (!defined('ABSPATH')) {
  *
  * Variables available from PublicRenderer::run():
  * $tableId, $table, $columns, $settings, $renderType, $instanceName,
- * $formatted_columns, $table_vars, $tableArray, $tableHasColor, $table_classes
+ * $formatted_columns, $table_vars, $tableArray, $tableHasColor, $table_classes, $html_rows
  */
 
 $tableCaption = isset($table_vars['caption']) ? $table_vars['caption'] : '';
@@ -36,6 +36,7 @@ $uniqueID     = isset($table_vars['uniqueID']) ? $table_vars['uniqueID'] : '';
     <table data-ninja_table_instance="<?php echo esc_attr($instanceName); ?>"
            id="ninja_dt_<?php echo intval($tableId); ?>"
            data-unique_identifier="<?php echo esc_attr($uniqueID); ?>"
+           data-filter-delay="<?php echo esc_attr(apply_filters('ninja_table_search_time_delay', 1000, $tableId)); ?>"
            class="ninja-dt-table ninja_datatable dt_table_<?php echo intval($tableId); ?> <?php echo esc_attr($uniqueID); ?>"
            style="width:100%"
            <?php if ($tableTitle && !$tableCaption) : ?>aria-label="<?php echo esc_attr($tableTitle); ?>"<?php endif; ?>>
@@ -46,7 +47,7 @@ $uniqueID     = isset($table_vars['uniqueID']) ? $table_vars['uniqueID'] : '';
             <tr>
                 <?php foreach ($formatted_columns as $index => $col) : ?>
                     <?php if ($col['visible']) : ?>
-                        <th class="<?php echo esc_attr(implode(' ', $col['classes'])); ?>"
+                        <th scope="col" class="<?php echo esc_attr(implode(' ', $col['classes'])); ?>"
                             <?php if (isset($col['width'])) : ?>
                                 style="width: <?php echo esc_attr($col['width'] . (isset($col['widthUnit']) ? $col['widthUnit'] : 'px')); ?>"
                             <?php endif; ?>>
@@ -56,9 +57,19 @@ $uniqueID     = isset($table_vars['uniqueID']) ? $table_vars['uniqueID'] : '';
                 <?php endforeach; ?>
             </tr>
         </thead>
-        <tbody>
-        </tbody>
+        <?php if (!empty($html_rows)) : ?>
+            <?php // Legacy rows in the page source, for crawlers without JavaScript (#182459); the script removes them and builds the table ?>
+            <tbody hidden>
+                <?php echo $html_rows; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built and escaped per cell in DataTablesHtmlRows ?>
+            </tbody>
+        <?php else : ?>
+            <tbody>
+            </tbody>
+        <?php endif; ?>
     </table>
+    <?php if (!empty($html_rows)) : ?>
+        <noscript><style>#ninja_dt_<?php echo intval($tableId); ?> > tbody[hidden] { display: table-row-group; }</style></noscript>
+    <?php endif; ?>
 
     <?php do_action('ninja_tables_after_table_print', $table, $table_vars); ?>
 

@@ -20,6 +20,8 @@ use NinjaTables\Database\Migrations\NinjaTableItemsMigrator;
 $app->make(Handlers\CPTHandler::class)->register();
 $app->make(Handlers\DataProviderHandler::class)->register();
 $app->make(Handlers\SettingHandler::class)->register();
+$app->make(Handlers\SettingsBackfillHandler::class)->register();
+$app->make(Handlers\LoggedInOnlyHandler::class)->register();
 $app->make(Handlers\CompatHandler::class)->register();
 $app->addAction('ninja_table_check_db_integrity', [NinjaTableItemsMigrator::class, 'checkDBMigrations']);
 $app->addAction('wp_initialize_site', [DBMigrator::class, 'handleNewSite']);

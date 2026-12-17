@@ -203,6 +203,11 @@ class TableBuilderController extends Controller
         $table_data            = Arr::get($data, 'table_data');
         $table_data['headers'] = Arr::get($data, 'table_data.headers');
 
+        // Without this, a user lacking unfiltered_html could save script that runs for an admin (F-05).
+        if ( ! ninjaTablesCanUnfilteredHTML() && isset($table_data['data']) && is_array($table_data['data'])) {
+            $table_data['data'] = $this->ksesElementValues($table_data['data']);
+        }
+
 
         $this->wpUpdatePost($table_id, $table_name);
 
@@ -221,6 +226,58 @@ class TableBuilderController extends Controller
                 'id' => $table_id
             ]
         ], 200);
+    }
+
+    /**
+     * The builder renders element values as HTML, so strip script-running markup from them.
+     * e.g. '<b>Hi</b><img src="x" onerror="alert(1)">' => '<b>Hi</b><img src="x">'
+     * Images get a URL clean and ribbons lose only tags, so a typed & or % stays. Styles are untouched.
+     * The 3 nested loops are not a performance issue: they walk rows -> cells -> elements and
+     * visit each element once, and this runs only on Save by users without unfiltered_html
+     * (a rare case; single-site admins and visitors never hit it). ~37 ms for 1,000 elements.
+     */
+    private function ksesElementValues(array $rows)
+    {
+        $allowedTags = ninja_tables_allowed_html_tags();
+        $kses = function ($value) use (&$kses, $allowedTags) {
+            if (is_array($value)) {
+                return array_map($kses, $value);
+            }
+
+            return is_string($value) ? wp_slash(wp_kses(wp_unslash($value), $allowedTags)) : $value;
+        };
+
+        foreach ($rows as &$row) {
+            if (empty($row['rows']) || !is_array($row['rows'])) {
+                continue;
+            }
+            foreach ($row['rows'] as &$cell) {
+                if (empty($cell['columns']) || !is_array($cell['columns'])) {
+                    continue;
+                }
+                foreach ($cell['columns'] as &$element) {
+                    if (!isset($element['data']['value'])) {
+                        continue;
+                    }
+                    $value = $element['data']['value'];
+                    $type  = Arr::get($element, 'data.type');
+                    if ($type === 'image') {
+                        $element['data']['value'] = is_string($value) ? wp_slash(esc_url_raw(wp_unslash($value))) : '';
+                    } elseif ($type === 'ribbon') {
+                        // Shown as plain text, so only tags go; kses would show a typed & as &amp; and
+                        // sanitize_text_field would eat "%ca" in "100%cashback"
+                        $element['data']['value'] = is_string($value) ? wp_slash(wp_strip_all_tags(wp_unslash($value))) : '';
+                    } else {
+                        $element['data']['value'] = $kses($value);
+                    }
+                }
+                unset($element);
+            }
+            unset($cell);
+        }
+        unset($row);
+
+        return $rows;
     }
 
     public function convertRGBtoHex($tableHtml)

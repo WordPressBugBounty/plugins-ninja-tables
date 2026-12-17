@@ -105,8 +105,11 @@ class TableClasses
 
     /**
      * Advanced (Pro custom) filter layout classes. Returns [] when the table has none.
+     *
+     * @param bool $supportsBar Engine can draw the "Filter bar" look (filter_style = bar).
+     *                          Otherwise the table keeps the classic layout classes.
      */
-    public static function customFilter($tableId)
+    public static function customFilter($tableId, $supportsBar = false)
     {
         $styling = get_post_meta($tableId, '_ninja_custom_filter_styling', true);
         $filters = get_post_meta($tableId, '_ninja_table_custom_filters', true);
@@ -120,6 +123,11 @@ class TableClasses
             'filter_columns'      => 'columns_2',
             'filter_column_label' => 'new_line',
         ]);
+
+        // Classic stays the default; the bar is opt-in per table (no Inline/Columns classes).
+        if ($supportsBar && Arr::get($styling, 'filter_style') === 'bar') {
+            return ['ninja_table_filter_bar', 'ninja_table_has_custom_filter'];
+        }
 
         $classes = [];
         if (Arr::get($styling, 'filter_display_type') == 'inline') {

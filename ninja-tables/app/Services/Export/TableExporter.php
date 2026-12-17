@@ -20,8 +20,25 @@ use NinjaTables\Framework\Support\Sanitizer;
  */
 class TableExporter
 {
+    /**
+     * Whether the ID names a Ninja Tables table. Exports carry the post and its meta,
+     * so any other post type must be refused.
+     *
+     * @param int $tableId
+     * @return bool
+     */
+    public static function isExportableTable($tableId)
+    {
+        $tableId = (int) $tableId;
+
+        return $tableId > 0 && get_post_type($tableId) === 'ninja-table';
+    }
+
     public static function export($tableId, $format, $externalSource = false)
     {
+        if (!static::isExportableTable($tableId)) {
+            return null;
+        }
 
         $tableTitle = get_the_title($tableId);
 
@@ -309,6 +326,10 @@ class TableExporter
 
     public static function exportJSON($tableId, $fileName = null)
     {
+        if (!static::isExportableTable($tableId)) {
+            return null;
+        }
+
         $table_settings   = get_post_meta($tableId, '_ninja_table_builder_table_settings', true);
         $table_responsive = get_post_meta($tableId, '_ninja_table_builder_table_responsive', true);
         $table_data       = get_post_meta($tableId, '_ninja_table_builder_table_data', true);
@@ -507,7 +528,8 @@ class TableExporter
             '_last_external_cached_time',
             '_last_edited_by',
             '_last_edited_time',
-            '__ninja_cached_table_html'
+            '__ninja_cached_table_html',
+            \NinjaTables\App\Services\Render\LoggedInOnly::META,
         );
 
         $allMeta = array();

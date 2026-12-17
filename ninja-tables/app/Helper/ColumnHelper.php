@@ -28,6 +28,21 @@ class ColumnHelper
     }
 
     /**
+     * A column name that is safe to insert as HTML. The editor and exports also read it as
+     * plain text, so wp_kses's "&" -> "&amp;" is undone: turning "&amp;" back into "&"
+     * cannot produce a "<", and other entities still decode to text, never markup.
+     */
+    public static function safeName($name): string
+    {
+        $name = (string)$name;
+        if (strpos($name, '<') === false) {
+            return $name;
+        }
+
+        return str_replace('&amp;', '&', wp_kses($name, ninja_tables_allowed_html_tags()));
+    }
+
+    /**
      * Build the base formatted column array shared by all renderers.
      *
      * Returns a structured array so side-effects (enqueue moment.js, load lightbox)
@@ -64,8 +79,8 @@ class ColumnHelper
             $columnClasses = array_unique(array_merge($columnClasses, $userClasses));
         }
 
-        // Column title (supports HTML header content)
-        $columnTitle = $column['name'];
+        // FooTable inserts the title as HTML; names saved before import filtering need it too.
+        $columnTitle = self::safeName($column['name']);
         if (Arr::get($column, 'enable_html_content') == 'true') {
             if ($columnContent = Arr::get($column, 'header_html_content')) {
                 $columnTitle = wp_kses_post($columnContent);
@@ -83,6 +98,10 @@ class ColumnHelper
             'filterable'  => (isset($column['unfilterable']) && $column['unfilterable'] == 'yes') ? false : true,
             'sortable'    => (isset($column['unsortable']) && $column['unsortable'] == 'yes') ? false : $globalSorting,
         ];
+
+        if (!empty($column['details_display'])) {
+            $formatted_column['details_display'] = sanitize_key($column['details_display']);
+        }
 
         // Pro: value transform
         if (defined('NINJAPROPLUGIN_VERSION') && isset($column['transformed_value'])) {

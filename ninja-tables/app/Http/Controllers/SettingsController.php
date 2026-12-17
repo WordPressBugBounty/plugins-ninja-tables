@@ -2,6 +2,7 @@
 
 namespace NinjaTables\App\Http\Controllers;
 
+use NinjaTables\App\Helper\ColumnHelper;
 use NinjaTables\App\Models\Post;
 use NinjaTables\App\Services\Table\Engine;
 use NinjaTables\Database\Migrations\NinjaTableItemsMigrator;
@@ -54,14 +55,46 @@ class SettingsController extends Controller
             return $response;
         }
 
+        // Row Details column layout. A request carrying column_display (even an empty map) is a layout
+        // request: it never reaches the empty-payload branch of updatedSettings() that clears the table.
+        $hasDisplay    = array_key_exists('column_display', (array) $request->all());
+        $columnDisplay = Arr::get($request->all(), 'column_display');
+
+        // A column list that isn't a list is refused; ignoring it could reach the branch that clears the table.
+        $requestColumns = Arr::get($request->all(), 'columns', []);
+        if ($requestColumns && !is_array($requestColumns)) {
+            return $this->sendError(['message' => __('Invalid columns.', 'ninja-tables')], 422);
+        }
+
         $rawColumns      = [];
         $tablePreference = '';
 
-        if (Arr::get($request->all(), 'columns', [])) {
+        if ($requestColumns) {
+            $rawColumns = $this->sanitizeColumnData($request->columns, $id);
+
+            // With a column list, the layout is applied to that list, so the column save can't undo it.
+            if ($hasDisplay && ninja_table_get_data_provider($tableId) === 'default') {
+                list($rawColumns, , $error) = Post::applyColumnDisplay($rawColumns, $columnDisplay);
+                if ($error) {
+                    return $this->sendError(['message' => $error], 422);
+                }
+            }
+
             $rawColumns = $this->app->applyFilters(
                 'ninja_tables_before_update_settings',
-                $this->sanitizeColumnData($request->columns, $id)
+                $rawColumns,
+                $tableId // Pro's WP Posts guard reads the table id
             );
+        } elseif ($hasDisplay) {
+            if ($error = Post::updateColumnDisplay($tableId, $columnDisplay)) {
+                return $this->sendError(['message' => $error], 422);
+            }
+
+            if (!Arr::get($request->all(), 'table_settings')) {
+                ninjaTablesClearTableDataCache($tableId);
+
+                return $this->json(['message' => __('Successfully updated configuration.', 'ninja-tables')], 200);
+            }
         }
 
         if (Arr::get($request->all(), 'table_settings', [])) {
@@ -82,7 +115,9 @@ class SettingsController extends Controller
             if (is_array($value)) {
                 $array[$key] = $this->sanitizeColumnData($value, $tableId);
             } else {
-                if ($key === 'transformed_value') {
+                if ($key === 'name') {
+                    $array[$key] = ColumnHelper::safeName($value);
+                } elseif ($key === 'transformed_value') {
                     $hasFormulaSupport = Arr::get($tableSettings, 'formula_support', 'no') === 'yes';
                     $array[$key] = $this->sanitize_transform_value($value, $hasFormulaSupport);
                 } else {
@@ -147,6 +182,16 @@ class SettingsController extends Controller
         }
 
         $tableButtonDefaults = array(
+            // Frontend Copy button, DataTables tables only (rendered by Pro; offered in the
+            // admin only when Pro reports support via ninja_tables_frontend_copy_button_supported).
+            'copy'             => array(
+                'status'         => 'no',
+                'label'          => 'Copy',
+                'all_rows'       => 'no',
+                'include_header' => 'yes',
+                'bg_color'       => 'rgb(0,0,0)',
+                'text_color'     => 'rgb(255,255,255)'
+            ),
             'csv'              => array(
                 'status'     => 'no',
                 'label'      => 'CSV',
@@ -173,12 +218,24 @@ class SettingsController extends Controller
                 'footer_each_page' => 'no',
             ),
             'button_position'  => 'after_search_box',
-            'button_alignment' => 'ninja_buttons_right'
+            'button_alignment' => 'ninja_buttons_right',
+            // "After search box" buttons share the search row (needs Pro support, see AdminMenuHandler).
+            'button_same_row'  => 'yes',
+            // 'separate' buttons, or one 'menu' button listing every enabled button.
+            'button_style'     => 'separate',
+            'button_menu'      => array(
+                'label'      => __('Export', 'ninja-tables'),
+                'bg_color'   => 'rgb(0,0,0)',
+                'text_color' => 'rgb(255,255,255)'
+            )
         );
 
         $tableButtons = get_post_meta($tableId, '_ninja_custom_table_buttons', true);
         if ( ! $tableButtons) {
             $tableButtons = array();
+        } elseif ( ! isset($tableButtons['button_same_row'])) {
+            // Saved before this setting existed: keep their own-row layout.
+            $tableButtons['button_same_row'] = 'no';
         }
 
         $tableButtons = array_replace_recursive($tableButtonDefaults, $tableButtons);

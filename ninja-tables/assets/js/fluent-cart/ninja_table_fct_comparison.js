@@ -1,261 +1,247 @@
-(function(){"use strict";const h=window.jQuery;class x{static init(a,t){this.$table=a,this.settings=t,this.bindEvents(a,t),this.bindCartSync(),this.bindRedrawMarks(a)}static bindRedrawMarks(a){!a||typeof a.on!="function"||a.off(".ntFctMarks").on("postdraw.ft.table.ntFctMarks draw.dt.ntFctMarks",()=>{this._inCart&&this.clearRemovedMarks(this._inCart,a)})}static bindCartSync(){this._cartSyncBound||(this._cartSyncBound=!0,window.addEventListener("fluentCartNotifyCartDrawerItemChanged",()=>this.scheduleCartSync()))}static scheduleCartSync(){clearTimeout(this._cartSyncTimer),this._cartSyncTimer=setTimeout(()=>this.syncCartBars(),300)}static syncCartBars(){const a=[...new Set(h(".ninjatable_cart_wrapper.fluent-cart[data-table_id]").toArray().map(s=>s.getAttribute("data-table_id")))],{ajax_url:t,ninja_table_public_nonce:e}=window.ninja_footables||{},n=this._hasMarks||h(".nt_fct_add_cart_wrapper.added").length>0;if(!a.length&&!n||!t)return;const o=this._cartSyncRequest=(this._cartSyncRequest||0)+1;return h.post(t,{action:"ninja_table_wp_fct_cart_fragments",nonce:e,table_ids:a}).done(s=>{o!==this._cartSyncRequest||!(s!=null&&s.success)||!s.fragments||(this.applyCartFragments(s.fragments),Array.isArray(s.in_cart)&&(this._inCart=s.in_cart.map(String),this.clearRemovedMarks(this._inCart)))})}static clearRemovedMarks(a,t=null){const e=a.map(String),n=".nt_fct_add_cart_wrapper.added";(t?t.find(n):h(n)).toArray().forEach(o=>{const s=o.querySelector('[class*="nt_fct_add_to_cart_"]');(!s||!e.includes(String(s.getAttribute("data-variation_id"))))&&h(o).removeClass("added")})}static placeCartBar(a,t,e){const n=h(`.ninjatable_cart_wrapper.fluent-cart[data-table_id="${parseInt(a,10)}"]`);if(n.length){n.replaceWith(t);return}const o=h(".ninjatable_cart_wrapper.fluent-cart:not([data-table_id])");if(o.length){o.replaceWith(t);return}h(".ninjatable_cart_wrapper.fluent-cart").length||this.tableWrapper(a,e).append(t)}static tableWrapper(a,t){const e=t&&t.closest?t.closest(".ninja_table_wrapper"):null;if(e&&e.length)return e;const n=parseInt(a,10);return h(`.ninja_table_wrapper[id="footable_parent_${n}"], .ninja_table_wrapper[id="ninja_dt_parent_${n}"]`)}static applyCartFragments(a){Object.keys(a).forEach(t=>{const e=parseInt(t,10);e&&a[t]&&h(`.ninjatable_cart_wrapper.fluent-cart[data-table_id="${e}"]`).replaceWith(a[t])})}static bindEvents(a,t){this.bindVariationChange(a),this.bindQuantity(a),this.bindAddToCart(a,t)}static bindEventsFor(a,t){this.bindEvents(a,t)}static getNewUrl(a,t,e){if(!a)return a;let n;try{n=new URL(a,window.location.href)}catch{return a}return n.searchParams.set("item_id",t),n.searchParams.set("quantity",e),n.toString()}static updateCartButtons(a,{variationId:t,quantity:e}={}){a.each(function(){const n=h(this);t!==void 0&&n.attr("data-variation_id",t),e!==void 0&&n.attr("data-quantity",e);const o=n.attr("href");o&&n.attr("href",x.getNewUrl(o,n.attr("data-variation_id"),n.attr("data-quantity")||1))})}static bindVariationChange(a){a.on("change",".nt_fct_variations_select",function(t){const e=h(this),n=e.find(":selected"),o=e.closest("tr"),s=e.closest(".nt_fct_variations_wrapper").data("product_id"),g=n.data("variation_id")||0,u=n.data("formatted_price")||"",y=n.data("compared_price")||"",C=n.data("image_src")||"",j=n.data("stock")||0,v=o.data("is_compare_row")||!1,S=o.data("row_id")||!1,b=p=>{if(o.hasClass("child"))return o.find(p).add(o.prev("tr").find(p));const l=o.find(p);return l.length?l:o.parent().find(p)};let r=b(".nt_fct_product_price_wrapper");v&&(r=b('[data-pid="'+s+'"] .nt_fct_product_price_wrapper')),r.find(".nt_fct_product_price").text(u);const i=r.find(".nt-fct-compared-price");y?i.text(y).show():i.hide();let c=b(".fct_product_image");S?c=b(`[data-row_id="${o.data("row_id")}"] .fct_product_image`):v&&(c=b(`[data-pid="${s}"] .fct_product_image`)),C&&c&&c.attr("src",C);let d=b(".nt_fct_product_stock");v&&(d=b('[data-pid="'+s+'"] .nt_fct_product_stock')),d.length&&d.attr("data-product_stock",j).text(j),x.updateCartButtons(b(`.nt_fct_add_to_cart_${s}, .nt_fct_buy_now_${s}`),{variationId:g})})}static bindQuantity(a){a.on("change",".nt_fct_quantity",function(){const t=h(this),e=t.data("product_id"),n=Math.max(1,parseInt(t.val(),10)||1);t.val(n),x.updateCartButtons(a.find(`.nt_fct_add_to_cart_${e}, .nt_fct_buy_now_${e}`),{quantity:n})})}static bindAddToCart(a,t){a.on("click",'[class*="nt_fct_add_to_cart_"]:not(.loading)',function(e){var u;e.preventDefault();const n=h(this),o=n.parent();if(n.data("processing"))return;n.data("processing",!0),o.addClass("loading"),n.prop("disabled",!0);const s=(u=e.target)==null?void 0:u.dataset;if(!s)return;const g={product_id:s.product_id,variation_id:parseInt(s.variation_id),quantity:s.quantity};x._ajaxAdd([g],n,o,t)})}static refreshFluentCart(){var e,n;const a=window.fluentCartCart;if(!a)return;const t=typeof a.refreshDrawer=="function"?a.refreshDrawer():(e=a.getCart)==null?void 0:e.call(a);(n=t==null?void 0:t.catch)==null||n.call(t,()=>{})}static _ajaxAdd(a,t,e,n){const{ajax_url:o,ninja_table_public_nonce:s}=window.ninja_footables||{},g=(n==null?void 0:n.table_id)||this.settings.table_id;h.post(o,{action:"ninja_table_wp_fct_add_to_cart",nonce:s,table_id:g,products:a}).done(u=>{u!=null&&u.success&&u.cart_html?(x.placeCartBar(g,u.cart_html,t),x.refreshFluentCart(),x.scheduleCartSync(),this._inCart&&a.forEach(y=>this._inCart.push(String(y.variation_id))),e&&(this._hasMarks=!0,e.addClass("added").removeClass("loading")),setTimeout(()=>{e&&e.removeClass("loading"),t&&t.prop("disabled",!1).removeData("processing")},1e3)):(e&&e.removeClass("loading"),t&&t.prop("disabled",!1).removeData("processing"))}).fail(()=>{e&&e.removeClass("loading"),t&&t.prop("disabled",!1).removeData("processing")})}}const m=window.jQuery;class I{static init(a,t){this.$table=a,this.settings=t,this.appendStyles()}static createComparisonModal(a,t){if(a.length<2||a.length>5)return alert("Select 2–5 products");const e=`nt_cmp_${t.table_id}`;m(`#${e}`).remove(),m("body").append(`
-            <div id="${e}" class="nt_cmp_overlay">
-                <div class="nt_cmp_content">
+(function(){"use strict";const m=window.jQuery;class y{static init(t,e){this.$table=t,this.settings=e,this.bindEvents(t,e),this.bindCartSync(),this.bindRedrawMarks(t)}static bindRedrawMarks(t){!t||typeof t.on!="function"||t.off(".ntFctMarks").on("postdraw.ft.table.ntFctMarks draw.dt.ntFctMarks",()=>{this._inCart&&this.clearRemovedMarks(this._inCart,t)})}static bindCartSync(){this._cartSyncBound||(this._cartSyncBound=!0,window.addEventListener("fluentCartNotifyCartDrawerItemChanged",()=>this.scheduleCartSync()))}static scheduleCartSync(){clearTimeout(this._cartSyncTimer),this._cartSyncTimer=setTimeout(()=>this.syncCartBars(),300)}static syncCartBars(){const t=[...new Set(m(".ninjatable_cart_wrapper.fluent-cart[data-table_id]").toArray().map(c=>c.getAttribute("data-table_id")))],{ajax_url:e,ninja_table_public_nonce:n}=window.ninja_footables||{},a=this._hasMarks||m(".nt_fct_add_cart_wrapper.added").length>0;if(!t.length&&!a||!e)return;const r=this._cartSyncRequest=(this._cartSyncRequest||0)+1;return m.post(e,{action:"ninja_table_wp_fct_cart_fragments",nonce:n,table_ids:t}).done(c=>{r!==this._cartSyncRequest||!(c!=null&&c.success)||!c.fragments||(this.applyCartFragments(c.fragments),Array.isArray(c.in_cart)&&(this._inCart=c.in_cart.map(String),this.clearRemovedMarks(this._inCart)))})}static clearRemovedMarks(t,e=null){const n=t.map(String),a=".nt_fct_add_cart_wrapper.added";(e?e.find(a):m(a)).toArray().forEach(r=>{const c=r.querySelector('[class*="nt_fct_add_to_cart_"]');(!c||!n.includes(String(c.getAttribute("data-variation_id"))))&&m(r).removeClass("added")})}static placeCartBar(t,e,n){const a=m(`.ninjatable_cart_wrapper.fluent-cart[data-table_id="${parseInt(t,10)}"]`);if(a.length){a.replaceWith(e);return}const r=m(".ninjatable_cart_wrapper.fluent-cart:not([data-table_id])");if(r.length){r.replaceWith(e);return}m(".ninjatable_cart_wrapper.fluent-cart").length||this.tableWrapper(t,n).append(e)}static tableWrapper(t,e){const n=e&&e.closest?e.closest(".ninja_table_wrapper"):null;if(n&&n.length)return n;const a=parseInt(t,10);return m(`.ninja_table_wrapper[id="footable_parent_${a}"], .ninja_table_wrapper[id="ninja_dt_parent_${a}"]`)}static applyCartFragments(t){Object.keys(t).forEach(e=>{const n=parseInt(e,10);n&&t[e]&&m(`.ninjatable_cart_wrapper.fluent-cart[data-table_id="${n}"]`).replaceWith(t[e])})}static bindEvents(t,e){this.bindVariationChange(t),this.bindQuantity(t),this.bindAddToCart(t,e)}static bindEventsFor(t,e){this.bindEvents(t,e)}static getNewUrl(t,e,n){if(!t)return t;let a;try{a=new URL(t,window.location.href)}catch{return t}return a.searchParams.set("item_id",e),a.searchParams.set("quantity",n),a.toString()}static updateCartButtons(t,{variationId:e,quantity:n}={}){t.each(function(){const a=m(this);e!==void 0&&a.attr("data-variation_id",e),n!==void 0&&a.attr("data-quantity",n);const r=a.attr("href");r&&a.attr("href",y.getNewUrl(r,a.attr("data-variation_id"),a.attr("data-quantity")||1))})}static bindVariationChange(t){t.on("change",".nt_fct_variations_select",function(e){const n=m(this),a=n.find(":selected"),r=n.closest("tr"),c=n.closest(".nt_fct_variations_wrapper").data("product_id"),g=a.data("variation_id")||0,f=a.data("formatted_price")||"",v=a.data("compared_price")||"",C=a.data("image_src")||"",j=a.data("stock")||0,k=r.data("is_compare_row")||!1,w=r.data("row_id")||!1,i=p=>{if(r.hasClass("child"))return r.find(p).add(r.prev("tr").find(p));const h=r.find(p);return h.length?h:r.parent().find(p)};let o=i(".nt_fct_product_price_wrapper");k&&(o=i('[data-pid="'+c+'"] .nt_fct_product_price_wrapper')),o.find(".nt_fct_product_price").text(f);const s=o.find(".nt-fct-compared-price");v?s.text(v).show():s.hide();let d=i(".fct_product_image");w?d=i(`[data-row_id="${r.data("row_id")}"] .fct_product_image`):k&&(d=i(`[data-pid="${c}"] .fct_product_image`)),C&&d&&d.attr("src",C);let l=i(".nt_fct_product_stock");k&&(l=i('[data-pid="'+c+'"] .nt_fct_product_stock')),l.length&&l.attr("data-product_stock",j).text(j),y.updateCartButtons(i(`.nt_fct_add_to_cart_${c}, .nt_fct_buy_now_${c}`),{variationId:g})})}static bindQuantity(t){t.on("change",".nt_fct_quantity",function(){const e=m(this),n=e.data("product_id"),a=Math.max(1,parseInt(e.val(),10)||1);e.val(a),y.updateCartButtons(t.find(`.nt_fct_add_to_cart_${n}, .nt_fct_buy_now_${n}`),{quantity:a})})}static bindAddToCart(t,e){t.on("click",'[class*="nt_fct_add_to_cart_"]:not(.loading)',function(n){var f;n.preventDefault();const a=m(this),r=a.parent();if(a.data("processing"))return;a.data("processing",!0),r.addClass("loading"),a.prop("disabled",!0);const c=(f=n.target)==null?void 0:f.dataset;if(!c)return;const g={product_id:c.product_id,variation_id:parseInt(c.variation_id),quantity:c.quantity};y._ajaxAdd([g],a,r,e)})}static refreshFluentCart(){var n,a;const t=window.fluentCartCart;if(!t)return;const e=typeof t.refreshDrawer=="function"?t.refreshDrawer():(n=t.getCart)==null?void 0:n.call(t);(a=e==null?void 0:e.catch)==null||a.call(e,()=>{})}static _ajaxAdd(t,e,n,a){const{ajax_url:r,ninja_table_public_nonce:c}=window.ninja_footables||{},g=(a==null?void 0:a.table_id)||this.settings.table_id;m.post(r,{action:"ninja_table_wp_fct_add_to_cart",nonce:c,table_id:g,products:t}).done(f=>{f!=null&&f.success&&f.cart_html?(y.placeCartBar(g,f.cart_html,e),y.refreshFluentCart(),y.scheduleCartSync(),this._inCart&&t.forEach(v=>this._inCart.push(String(v.variation_id))),n&&(this._hasMarks=!0,n.addClass("added").removeClass("loading")),setTimeout(()=>{n&&n.removeClass("loading"),e&&e.prop("disabled",!1).removeData("processing")},1e3)):(n&&n.removeClass("loading"),e&&e.prop("disabled",!1).removeData("processing"))}).fail(()=>{n&&n.removeClass("loading"),e&&e.prop("disabled",!1).removeData("processing")})}}const q={"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"};function M(_){return _==null?"":String(_).replace(/[&<>"']/g,t=>q[t])}const R=".nt_lightbox, [data-lity]";function T(_){if(typeof _!="string")return"";const t=_.trim();if(!t||t.charAt(0)==="#"||/["<>]/.test(t)||/^[^/?#]*&/.test(t))return"";const e=t.replace(/[\x00-\x20]+/g,"").match(/^([a-z][a-z0-9+.-]*):/i);return e&&["http","https"].indexOf(e[1].toLowerCase())===-1?"":t}function D(_){const t=typeof window<"u"?window.lity:void 0;if(typeof t!="function")return;_.preventDefault(),_.stopPropagation();const e=T(this.getAttribute("href"));e&&t(e)}const b=window.jQuery;class ${static init(t,e){this.$table=t,this.settings=e,this.appendStyles()}static createComparisonModal(t,e){if(t.length<2||t.length>5)return alert("Select 2–5 products");this.appendStyles();const n=`nt_cmp_${e.table_id}`;this.close(n),this.opener=document.activeElement,this.tableId=e.table_id;const a=`${n}_title`,r=e.i18n&&e.i18n.close||"Close",c=b(`
+            <div id="${n}" class="nt_cmp_overlay">
+                <div class="nt_cmp_content" role="dialog" aria-modal="true" aria-labelledby="${a}" tabindex="-1">
                     <div class="nt_cmp_header">
-                        <h3>Compare (${a.length})</h3>
-                        <button class="nt_cmp_close">×</button>
+                        <h2 class="nt_cmp_title" id="${a}"></h2>
+                        <button type="button" class="nt_cmp_close">
+                            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                                <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" fill="none"/>
+                            </svg>
+                        </button>
                     </div>
                     <div class="nt_cmp_body">
-                        <div id="cmp_${e}" class="loading">Loading comparison...</div>
-                    </div>
-                    <div class="nt_cmp_footer">
-                        <button class="nt_btn nt_btn_sec" id="close_cmp">Close</button>
+                        <div id="cmp_${n}" class="nt_cmp_loading">Loading comparison...</div>
                     </div>
                 </div>
-            </div>`),m(`#${e}`).fadeIn(),setTimeout(()=>this.render(a,t,e),80),m(`#${e}`).on("click",".nt_cmp_close, #close_cmp",()=>this.close(e)),m(`#${e}`).on("click",n=>n.target===n.currentTarget&&this.close(e)),m(document).on("keydown.cmp",n=>n.key==="Escape"&&this.close(e))}static close(a){m(`#${a}`).fadeOut(()=>{m(`#${a}`).remove(),m(document).off("keydown.cmp")})}static render(a,t,e){let n=`
+            </div>`);c.find(".nt_cmp_title").text(`Compare (${t.length})`),c.find(".nt_cmp_close").attr("aria-label",r),b("body").append(c);const g=c.find(".nt_cmp_content");g.find(".nt_cmp_close").trigger("focus"),setTimeout(()=>this.render(t,e,n),80),c.on("click",".nt_cmp_close",()=>this.close(n)),c.on("click",R,D),c.on("click",f=>f.target===f.currentTarget&&this.close(n)),b(document).on("keydown.cmp",f=>{if(f.key==="Escape"){if(b(".lity").length)return;this.close(n)}else if(f.key==="Tab"){if(b(".lity").length)return;this.trapFocus(f,g)}})}static trapFocus(t,e){const n=e.find('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])').filter(":visible");if(!n.length){t.preventDefault(),e.trigger("focus");return}const a=n[0],r=n[n.length-1];t.shiftKey&&(document.activeElement===a||document.activeElement===e[0])?(t.preventDefault(),r.focus()):!t.shiftKey&&document.activeElement===r&&(t.preventDefault(),a.focus())}static close(t){const e=b(`#${t}`);if(!e.length)return;e.remove(),b(document).off("keydown.cmp");let n=this.opener&&this.opener!==document.body?b(this.opener).filter(":visible:not(:disabled)"):b();!n.length&&this.tableId&&(n=b(`.foo_table_${this.tableId}, .dt_table_${this.tableId}`).find(".ninja-compare-checkbox:visible").first()),n.trigger("focus"),this.opener=null}static render(t,e,n){let a=`
             <div class="cmp_wrap">
-                <table class="nt_cmp_table">
+                <table class="nt_cmp_table" style="--nt-cmp-cols: ${t.length}">
                     <thead>
                         <tr>
                             <th class="prop">Feature</th>
-                            ${a.map(o=>`<th>Product ${a.indexOf(o)+1}</th>`).join("")}
+                            ${t.map(r=>`<th>Product ${t.indexOf(r)+1}</th>`).join("")}
                         </tr>
                     </thead>
-                    <tbody>`;(t.columns||[]).forEach(o=>{!o.visible||o.key.includes("editing")||a.some(s=>s[o.key])&&(n+=`<tr data-is_compare_row="true">
-                                <td class="prop">${o.title}</td>`,a.forEach(s=>{const g=s.cart.product_id,u=s[o.key]||"",y=/buy|add_to_cart/.test(o.key)?"act":/quantity/.test(o.key)?"qty":/image/.test(o.key)?"img":/price/.test(o.key)?"price":"val";n+=`<td class="${y}" data-pid="${g}" data-key="${o.key}">${u}</td>`}),n+="</tr>")}),n+=`</tbody>
+                    <tbody>`;(e.columns||[]).forEach(r=>{!r.visible||r.key.includes("editing")||t.some(c=>c[r.key])&&(a+=`<tr data-is_compare_row="true">
+                                <td class="prop">${r.title}</td>`,t.forEach(c=>{const g=c.cart.product_id,f=c[r.key]||"",v=/buy|add_to_cart/.test(r.key)?"act":/quantity/.test(r.key)?"qty":/image/.test(r.key)?"img":/price/.test(r.key)?"price":"val";a+=`<td class="${v}" data-pid="${M(g)}" data-key="${M(r.key)}">${f}</td>`}),a+="</tr>")}),a+=`</tbody>
                 </table>
-            </div>`,m(`#cmp_${e}`).html(n),this.bindEvents(m(`#${e}`),t)}static bindEvents(a,t){const e=a.find(".nt_cmp_table");x.init(e,t)}static appendStyles(){m("#nt_cmp_style").length||m("head").append(`
+            </div>`,b(`#cmp_${n}`).removeClass("nt_cmp_loading").html(a),this.bindEvents(b(`#${n}`),e)}static bindEvents(t,e){const n=t.find(".nt_cmp_table");y.init(n,e)}static appendStyles(){b("#nt_cmp_style").length||b("head").append(`
             <style id="nt_cmp_style">
-                /* Overlay & Modal */
                 .nt_cmp_overlay {
+                    --nt-cmp-bg: #fff;
+                    --nt-cmp-text: #1d2327;
+                    --nt-cmp-muted: #646970;
+                    --nt-cmp-border: #e9ebee;
+                    --nt-cmp-hover: #f3f4f6;
+                    --nt-cmp-focus: #2271b1;
                     position: fixed;
-                    top: 0; left: 0;
-                    width: 100%; height: 100%;
-                    background: rgba(0,0,0,0.6);
-                    z-index: 10000;
-                    display: none;
-                    overflow: auto;
-                    padding: 20px;
-                    box-sizing: border-box;
-                }
-
-                .nt_cmp_content {
-                    margin: 40px auto;
-                    background: #fff;
-                    border-radius: 12px;
-                    max-width: 95%;
-                    width: 1200px;
-                    max-height: 90vh;
-                    overflow: hidden;
-                    box-shadow: 0 15px 40px rgba(0,0,0,0.3);
-                    display: flex;
-                    flex-direction: column;
-                }
-
-                /* Header - Compact */
-                .nt_cmp_header {
-                    padding: 14px 20px;
-                    background: #f8f9fa;
-                    border-bottom: 1px solid #eee;
-                    display: flex;
-                    justify-content: space-between;
-                    align-items: center;
-                    flex-shrink: 0;
-                }
-
-                .nt_cmp_header h3 {
-                    margin: 0;
-                    font-size: 18px;
-                    font-weight: 600;
-                    color: #333;
-                }
-
-                .nt_cmp_close {
-                    background: none;
-                    border: none;
-                    font-size: 28px;
-                    cursor: pointer;
-                    color: #999;
-                    padding: 0;
-                    width: 36px;
-                    height: 36px;
+                    inset: 0;
+                    z-index: 9989; /* below the lity lightbox (9990) opened from inside */
                     display: flex;
                     align-items: center;
                     justify-content: center;
+                    padding: 16px;
+                    box-sizing: border-box;
+                    background: rgba(17, 24, 39, .55);
+                    animation: ntCmpFade .16s ease-out;
                 }
 
-                .nt_cmp_close:hover {
-                    color: #333;
+                .nt_cmp_overlay .nt_cmp_content {
+                    display: flex;
+                    flex-direction: column;
+                    width: min(1200px, 100%);
+                    max-height: min(90vh, 960px);
+                    overflow: hidden;
+                    background: var(--nt-cmp-bg);
+                    color: var(--nt-cmp-text);
+                    border-radius: 14px;
+                    box-shadow: 0 24px 48px -12px rgba(0, 0, 0, .28), 0 0 0 1px rgba(0, 0, 0, .04);
+                    text-align: start;
+                    animation: ntCmpPop .18s ease-out;
                 }
 
-                /* Body - Scrollable */
-                .nt_cmp_body {
-                    flex: 1;
-                    overflow: auto;
+                .nt_cmp_overlay .nt_cmp_header {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 16px;
+                    flex-shrink: 0;
+                    padding: 16px 16px 16px 24px;
+                    border-bottom: 1px solid var(--nt-cmp-border);
+                }
+
+                .nt_cmp_overlay h2.nt_cmp_title {
+                    margin: 0;
                     padding: 0;
+                    font-size: 18px;
+                    font-weight: 600;
+                    line-height: 1.3;
+                    color: var(--nt-cmp-text);
                 }
 
-                .cmp_wrap {
+                .nt_cmp_overlay button.nt_cmp_close {
+                    flex: none;
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    width: 32px;
+                    height: 32px;
+                    margin: 0;
+                    padding: 0;
+                    border: 0;
+                    border-radius: 50%;
+                    background: var(--nt-cmp-hover);
+                    color: var(--nt-cmp-muted);
+                    cursor: pointer;
+                    box-shadow: none;
+                    transition: background-color .15s, color .15s;
+                }
+
+                .nt_cmp_overlay button.nt_cmp_close:hover {
+                    background: #e5e7eb;
+                    color: var(--nt-cmp-text);
+                }
+
+                /* No ring on mouse open (themes add one on :focus); keyboard keeps :focus-visible. */
+                .nt_cmp_overlay button.nt_cmp_close:focus,
+                .nt_cmp_overlay .nt_cmp_content:focus {
+                    outline: none;
+                    box-shadow: none;
+                }
+
+                .nt_cmp_overlay button.nt_cmp_close:focus-visible {
+                    outline: 2px solid var(--nt-cmp-focus);
+                    outline-offset: 2px;
+                }
+
+                /* One scroll box for both axes, so the sticky header row and label column work. */
+                .nt_cmp_overlay .nt_cmp_body {
+                    flex: 1;
+                    min-height: 0;
+                    padding-bottom: 12px; /* no footer: keep the last row off the card edge */
                     overflow: auto;
-                    min-width: 800px;
+                    overscroll-behavior: contain;
                 }
 
-                /* Table Styling */
-                .nt_cmp_table {
+                .nt_cmp_overlay .nt_cmp_loading {
+                    padding: 40px 24px;
+                    text-align: center;
+                    color: var(--nt-cmp-muted);
+                }
+
+                .nt_cmp_overlay table.nt_cmp_table {
                     width: 100%;
+                    min-width: calc(180px + var(--nt-cmp-cols, 3) * 200px);
                     table-layout: fixed; /* equal-width product columns regardless of content */
-                    border-collapse: collapse;
-                    font-size: 14px;
-                    background: #fff;
+                    margin: 0;
+                    border: 0;
+                    border-collapse: separate;
+                    border-spacing: 0;
+                    background: transparent;
+                    font-size: 15px;
+                    line-height: 1.55;
                 }
 
-                .nt_cmp_table th,
-                .nt_cmp_table td {
-                    padding: 12px 16px;
-                    border: 1px solid #e0e0e0;
-                    text-align: left;
+                .nt_cmp_overlay .nt_cmp_table th,
+                .nt_cmp_overlay .nt_cmp_table td {
+                    padding: 14px 16px;
+                    border: 0;
+                    border-bottom: 1px solid var(--nt-cmp-border);
+                    background: var(--nt-cmp-bg) !important; /* themes stripe table rows */
+                    color: inherit;
+                    text-align: start;
                     vertical-align: top;
                     overflow-wrap: anywhere;
                 }
 
-                .nt_cmp_table th {
-                    background: #f5f5f5;
-                    font-weight: 600;
-                    color: #333;
+                .nt_cmp_overlay .nt_cmp_table th + th,
+                .nt_cmp_overlay .nt_cmp_table td + td {
+                    border-inline-start: 1px solid var(--nt-cmp-border);
+                }
+
+                .nt_cmp_overlay .nt_cmp_table thead th {
                     position: sticky;
                     top: 0;
-                    z-index: 10;
+                    z-index: 2;
                     font-size: 13px;
-                    text-transform: uppercase;
-                    letter-spacing: 0.5px;
-                }
-
-                .prop {
-                    width: 180px;
-                    min-width: 180px;
-                    background: #f8f9fa !important;
                     font-weight: 600;
+                    color: var(--nt-cmp-text);
+                }
+
+                .nt_cmp_overlay .nt_cmp_table .prop {
+                    width: 180px;
                     position: sticky;
-                    left: 0;
-                    z-index: 11;
-                    box-shadow: 2px 0 5px rgba(0,0,0,0.05);
-                }
-
-                /* Cell Types */
-                .act a, .act button {
-                    display: inline-block;
-                    padding: 8px 14px;
-                    background: #a46497;
-                    color: #fff;
-                    border: none;
-                    border-radius: 6px;
+                    inset-inline-start: 0;
+                    z-index: 1;
                     font-size: 13px;
-                    cursor: pointer;
-                    text-decoration: none;
                     font-weight: 500;
+                    color: var(--nt-cmp-muted);
                 }
 
-                .act a:hover, .act button:hover {
-                    background: #8b3f7a;
+                .nt_cmp_overlay .nt_cmp_table thead th.prop {
+                    z-index: 3;
                 }
 
-                .act a.loading, .act button.loading {
-                    opacity: 0.7;
+                .nt_cmp_overlay .nt_cmp_table tbody tr:hover td {
+                    background: #fafafb !important;
+                }
+
+                .nt_cmp_overlay .nt_cmp_table .price {
+                    font-weight: 600;
+                }
+
+                .nt_cmp_overlay .nt_cmp_table .img img {
+                    max-width: 96px;
+                    max-height: 96px;
+                    object-fit: cover;
+                    border-radius: 6px;
+                }
+
+                .nt_cmp_overlay .nt_cmp_table .qty input {
+                    width: 72px;
+                    padding: 6px 8px;
+                    text-align: center;
+                    border: 1px solid #dcdfe4;
+                    border-radius: 6px;
+                }
+
+                .nt_cmp_overlay .nt_cmp_table .act a.loading,
+                .nt_cmp_overlay .nt_cmp_table .act button.loading {
+                    opacity: .7;
                     cursor: not-allowed;
                 }
 
-                .act a.added {
-                    background: #28a745;
+                @keyframes ntCmpFade { from { opacity: 0; } }
+                @keyframes ntCmpPop { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+
+                @media (prefers-reduced-motion: reduce) {
+                    .nt_cmp_overlay,
+                    .nt_cmp_overlay .nt_cmp_content { animation: none; }
                 }
 
-                .img img {
-                    max-width: 80px;
-                    max-height: 80px;
-                    object-fit: cover;
-                    border-radius: 6px;
-                    border: 1px solid #eee;
-                }
-
-                .qty input {
-                    width: 70px;
-                    padding: 6px 8px;
-                    text-align: center;
-                    border: 1px solid #ddd;
-                    border-radius: 4px;
-                }
-
-                .price {
-                    font-weight: 600;
-                    color: #e91e63;
-                    font-size: 15px;
-                }
-
-                /* Footer */
-                .nt_cmp_footer {
-                    padding: 16px 20px;
-                    border-top: 1px solid #eee;
-                    text-align: right;
-                    background: #f8f9fa;
-                    flex-shrink: 0;
-                }
-
-                .nt_cmp_footer .nt_btn_sec {
-                    padding: 10px 20px;
-                    background: #fff;
-                    color: #1f2937;
-                    border: 1px solid #d1d5db;
-                    border-radius: 6px;
-                    cursor: pointer;
-                    font-size: 14px;
-                    font-weight: 500;
-                }
-
-                .nt_cmp_footer .nt_btn_sec:hover {
-                    background: #f3f4f6;
-                    border-color: #9ca3af;
-                }
-
-                /* Responsive */
-                @media (max-width: 768px) {
-                    .nt_cmp_content {
-                        margin: 10px auto;
-                        width: calc(100% - 20px);
-                        max-height: 95vh;
+                @media (max-width: 600px) {
+                    .nt_cmp_overlay {
+                        padding: 12px;
                     }
 
-                    .nt_cmp_header {
-                        padding: 12px 16px;
+                    .nt_cmp_overlay .nt_cmp_header {
+                        padding: 12px 12px 12px 18px;
                     }
 
-                    .nt_cmp_header h3 {
-                        font-size: 16px;
+                    .nt_cmp_overlay table.nt_cmp_table {
+                        min-width: calc(120px + var(--nt-cmp-cols, 3) * 160px);
+                        font-size: 14px;
                     }
 
-                    .nt_cmp_table th,
-                    .nt_cmp_table td {
-                        padding: 10px 12px;
-                        font-size: 13px;
+                    .nt_cmp_overlay .nt_cmp_table th,
+                    .nt_cmp_overlay .nt_cmp_table td {
+                        padding: 12px;
                     }
 
-                    .prop {
-                        width: 140px;
-                        min-width: 140px;
+                    .nt_cmp_overlay .nt_cmp_table .prop {
+                        width: 120px;
                     }
 
-                    .cmp_wrap {
-                        min-width: 600px;
-                    }
-                }
-
-                @media (max-width: 480px) {
-                    .cmp_wrap {
-                        min-width: 500px;
-                    }
-
-                    .act a, .act button {
-                        padding: 6px 10px;
-                        font-size: 12px;
-                    }
                 }
             </style>
-        `)}}jQuery(document).ready(w=>{const t={},e={};let n=null;const o=r=>{var i,c;return(c=(i=r.attr("class"))==null?void 0:i.match(/nt_row_id_(\S+)/))==null?void 0:c[1]},s=r=>{const i=window.FooTable&&FooTable.get(r);if(i)return i.rows.all.map(c=>({$el:c.$el,value:c.value}));if(w.fn.dataTable&&w.fn.dataTable.isDataTable(r)){const c=r.DataTable();return c.rows().indexes().toArray().map(d=>({$el:w(c.row(d).node()),value:c.row(d).data()})).filter(d=>d.$el.length)}return[]},g=r=>r.find("tbody tr:visible").map((i,c)=>{const d=w(c),p=o(d);return p&&d.find(".ninja-compare-checkbox:checked").length?p:null}).get().filter(Boolean),u=(r,i)=>{var d,p;if(i.provider!=="wp_fct"||((p=(d=i.settings)==null?void 0:d.appearance_settings)==null?void 0:p.show_bulk_actions)!=="yes")return;I.init(r,i);const c=i.table_id;t[c]=[],e[c]=!1,n=i,y(r,c,i),C(r,c),t[c]=g(r),b(r,c)},y=(r,i,c)=>{const p=r.closest(".ninja_table_wrapper").find(".ninja-bulk-actions-tr");p.length&&(p.off("change.bulk").off("click.bulk"),p.on("change.bulk",".ninja-bulk-action-select",function(){const l=w(this).val();w(this).data("action",l),j(r,i,l)}),p.on("click.bulk",".ninja-bulk-apply-btn",function(){const l=p.find(".ninja-bulk-action-select").data("action");if(!l||!t[i].length)return;const _=v(r,i);if(l==="compare")I.createComparisonModal(_,n),S(r,i);else if(l==="add_to_cart"){const f=_.map(k=>k.cart);x._ajaxAdd(f,null,"",c),S(r,i)}}),p.find(".ninja-bulk-apply-btn").attr("data-table-id",i))},C=(r,i)=>{r.off("change.bulk").on("change.bulk",".ninja-compare-checkbox",function(){if(e[i])return;const c=w(this),d=c.closest("tr");if(!o(d))return c.prop("checked",!1);const l=r.find(".ninja-compare-checkbox:checked").length;if(c.prop("checked")&&l>20){c.prop("checked",!1);return}t[i]=g(r),b(r,i)}),r.off("click.toggle").on("click.toggle",".ninja-compare-checkbox-toggle",function(c){c.stopPropagation();const d=w(this);setTimeout(()=>{const p=d.prop("checked"),l=r.find("tbody tr:visible").filter((_,f)=>o(w(f)));if(e[i]=!0,l.find(".ninja-compare-checkbox").prop("checked",!1),p&&t[i].length<20){let _=0;l.each(function(){if(_>=20)return!1;const f=w(this).find(".ninja-compare-checkbox");f.is(":visible")&&(f.prop("checked",!0),_++)})}e[i]=!1,t[i]=g(r),b(r,i)},0)})},j=(r,i,c)=>{const d=s(r);d.length&&(e[i]=!0,d.forEach(p=>{const l=p.$el,_=l.find(".ninja-compare-checkbox");if(!_.length)return;const f=l.find(".nt_fct_variations_wrapper"),k=f.length>0,M=k&&f.find(".nt_fct_variations_select").val()||0,q=c==="add_to_cart"?!k||M&&parseInt(M,10)>0:!0;_.css("visibility",q?"visible":"hidden").prop("checked",q?_.prop("checked"):!1)}),e[i]=!1,t[i]=g(r),b(r,i))},v=(r,i)=>{const c=[];return s(r).forEach(d=>{var $;const p=o(d.$el);if(!t[i].includes(p))return;const l=A=>_.find(A).length?_.find(A):_.next().find(A),_=d.$el,f=l(".nt_fct_add_cart_wrapper .nt_button"),k=parseInt(f.attr("data-product_id"))||0,M=parseInt(f.attr("data-variation_id")||0,10),q=parseInt(f.attr("data-quantity")||1,10),E={product_id:k,variation_id:M,quantity:q},R=($=_.attr("class").match(/nt_row_id_(\S+)/))==null?void 0:$[1];c.push({cart:E,row_id:R,...d.value})}),c},S=(r,i)=>{e[i]=!0,r.find(".ninja-compare-checkbox").prop("checked",!1),e[i]=!1,t[i]=[],b(r,i)},b=(r,i)=>{const c=r.closest(".ninja_table_wrapper"),d=r.find(".ninja-compare-checkbox-toggle"),p=r.find("tbody tr:visible .ninja-compare-checkbox"),l=p.filter(":checked").length,_=p.length;d.prop({indeterminate:l>0&&l<_&&l<20,checked:l>0&&(l>=20||l===_)});const f=t[i].length>0,k=c.find(".ninja-bulk-action-select").data("action");c.find(".ninja-bulk-action-select").prop("disabled",!f),c.find(".ninja-bulk-apply-btn").prop("disabled",!f||!k)};w(document).on("ninja_table_loaded",(r,i,c)=>{try{u(i,c)}catch(d){console.error("Bulk Compare Init Error:",d)}})})})();
+        `)}}jQuery(document).ready(_=>{const e={},n={},a=i=>{var o,s;return(s=(o=i.attr("class"))==null?void 0:o.match(/nt_row_id_(\S+)/))==null?void 0:s[1]},r=i=>{const o=window.FooTable&&FooTable.get(i);if(o)return o.rows.all.map(s=>({$el:s.$el,value:s.value}));if(_.fn.dataTable&&_.fn.dataTable.isDataTable(i)){const s=i.DataTable();return s.rows().indexes().toArray().map(d=>({$el:_(s.row(d).node()),value:s.row(d).data()})).filter(d=>d.$el.length)}return[]},c=i=>i.find("tbody tr:visible").map((o,s)=>{const d=_(s),l=a(d);return l&&d.find(".ninja-compare-checkbox:checked").length?l:null}).get().filter(Boolean),g=(i,o)=>{var d,l;if(o.provider!=="wp_fct"||((l=(d=o.settings)==null?void 0:d.appearance_settings)==null?void 0:l.show_bulk_actions)!=="yes")return;$.init(i,o);const s=o.table_id;e[s]=[],n[s]=!1,f(i,s,o),v(i,s),e[s]=c(i),w(i,s)},f=(i,o,s)=>{const l=i.closest(".ninja_table_wrapper").find(".ninja-bulk-actions-tr");l.length&&(l.off("change.bulk").off("click.bulk"),l.on("change.bulk",".ninja-bulk-action-select",function(){const p=_(this).val();_(this).data("action",p),C(i,o,p)}),l.on("click.bulk",".ninja-bulk-apply-btn",function(){const p=l.find(".ninja-bulk-action-select").data("action");if(!p||!e[o].length)return;const h=j(i,o);if(p==="compare")$.createComparisonModal(h,s),k(i,o);else if(p==="add_to_cart"){const u=h.map(x=>x.cart);y._ajaxAdd(u,null,"",s),k(i,o)}}),l.find(".ninja-bulk-apply-btn").attr("data-table-id",o))},v=(i,o)=>{i.off("change.bulk").on("change.bulk",".ninja-compare-checkbox",function(){if(n[o])return;const s=_(this),d=s.closest("tr");if(!a(d))return s.prop("checked",!1);const p=i.find(".ninja-compare-checkbox:checked").length;if(s.prop("checked")&&p>20){s.prop("checked",!1);return}e[o]=c(i),w(i,o)}),i.off("click.toggle").on("click.toggle",".ninja-compare-checkbox-toggle",function(s){s.stopPropagation();const d=_(this);setTimeout(()=>{const l=d.prop("checked"),p=i.find("tbody tr:visible").filter((h,u)=>a(_(u)));if(n[o]=!0,p.find(".ninja-compare-checkbox").prop("checked",!1),l&&e[o].length<20){let h=0;p.each(function(){if(h>=20)return!1;const u=_(this).find(".ninja-compare-checkbox");u.is(":visible")&&(u.prop("checked",!0),h++)})}n[o]=!1,e[o]=c(i),w(i,o)},0)})},C=(i,o,s)=>{const d=r(i);d.length&&(n[o]=!0,d.forEach(l=>{const p=l.$el,h=p.find(".ninja-compare-checkbox");if(!h.length)return;const u=p.find(".nt_fct_variations_wrapper"),x=u.length>0,S=x&&u.find(".nt_fct_variations_select").val()||0,E=s==="add_to_cart"?!x||S&&parseInt(S,10)>0:!0;h.css("visibility",E?"visible":"hidden").prop("checked",E?h.prop("checked"):!1)}),n[o]=!1,e[o]=c(i),w(i,o))},j=(i,o)=>{const s=[];return r(i).forEach(d=>{var A;const l=a(d.$el);if(!e[o].includes(l))return;const p=I=>h.find(I).length?h.find(I):h.next().find(I),h=d.$el,u=p(".nt_fct_add_cart_wrapper .nt_button"),x=parseInt(u.attr("data-product_id"))||0,S=parseInt(u.attr("data-variation_id")||0,10),E=parseInt(u.attr("data-quantity")||1,10),B={product_id:x,variation_id:S,quantity:E},z=(A=h.attr("class").match(/nt_row_id_(\S+)/))==null?void 0:A[1];s.push({cart:B,row_id:z,...d.value})}),s},k=(i,o)=>{n[o]=!0,i.find(".ninja-compare-checkbox").prop("checked",!1),n[o]=!1,e[o]=[],w(i,o)},w=(i,o)=>{const s=i.closest(".ninja_table_wrapper"),d=i.find(".ninja-compare-checkbox-toggle"),l=i.find("tbody tr:visible .ninja-compare-checkbox"),p=l.filter(":checked").length,h=l.length;d.prop({indeterminate:p>0&&p<h&&p<20,checked:p>0&&(p>=20||p===h)});const u=e[o].length>0,x=s.find(".ninja-bulk-action-select").data("action");s.find(".ninja-bulk-action-select").prop("disabled",!u),s.find(".ninja-bulk-apply-btn").prop("disabled",!u||!x)};_(document).on("ninja_table_loaded",(i,o,s)=>{try{g(o,s)}catch(d){console.error("Bulk Compare Init Error:",d)}})})})();

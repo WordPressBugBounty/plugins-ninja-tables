@@ -3,6 +3,7 @@
 namespace NinjaTables\App\Models;
 
 use NinjaTables\App\Models\Casts\CustomDateCast;
+use NinjaTables\App\Services\Render\DataTablesProviderRows;
 use NinjaTables\App\Support\DateSort;
 use NinjaTables\App\Support\Sanitize;
 use NinjaTables\Framework\Support\Sanitizer;
@@ -94,6 +95,10 @@ class NinjaTableItem extends Model
             $perPage,
             $skip
         );
+
+        if ($dataSourceType != 'default' && is_array($response)) {
+            $response = DataTablesProviderRows::escapeForAdmin($tableId, $response);
+        }
 
         return [
             'total'        => $total,

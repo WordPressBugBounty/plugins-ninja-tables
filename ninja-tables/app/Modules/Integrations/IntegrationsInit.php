@@ -6,6 +6,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
+use NinjaTables\App\Modules\Integrations\Elementor\ElementorIntegration;
 use NinjaTables\App\Modules\Integrations\FluentCart\FluentCartIntegration;
 use NinjaTables\App\Modules\Integrations\FluentCart\ProductComparison;
 use NinjaTables\App\Modules\Integrations\FluentForms\FluentFormsIntegration;
@@ -18,6 +19,7 @@ class IntegrationsInit
         GutenbergIntegration::class,
         FluentFormsIntegration::class,
         FluentCartIntegration::class,
+        ElementorIntegration::class,
     ];
 
     public function register()

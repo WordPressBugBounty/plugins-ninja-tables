@@ -4,6 +4,7 @@ namespace NinjaTables\App\Http\Controllers;
 
 use NinjaTables\App\Models\Post;
 use NinjaTables\App\Modules\DataProviders\NinjaFooTable;
+use NinjaTables\App\Services\Render\DataTablesProviderRows;
 use NinjaTables\Database\Migrations\NinjaTableItemsMigrator;
 use NinjaTables\Framework\Http\Request\Request;
 use NinjaTables\Framework\Support\Arr;
@@ -203,6 +204,17 @@ class TablesController extends Controller
         $this->json(['dismissed' => true], 200);
     }
 
+    /**
+     * "Skip setup" on #/onboarding: stored for the site, so other admins and browsers
+     * get the plain empty state instead of the guided setup.
+     */
+    public function skipOnboarding(Request $request)
+    {
+        update_option('ninja_tables_onboarding_skipped', time(), false);
+
+        $this->json(['skipped' => true], 200);
+    }
+
     public function tableInnerHtml($id)
     {
         $tableId       = intval($id);
@@ -223,6 +235,8 @@ class TablesController extends Controller
         if (count($formatted_data) > 25) {
             $formatted_data = array_slice($formatted_data, 0, 25);
         }
+
+        $formatted_data = DataTablesProviderRows::escapeFooTableRows($tableId, $formatted_data, $tableColumns);
 
         return (string)$this->app->view->make('public/table-inner-html', array(
             'table_columns'      => $formattedColumns,
@@ -336,6 +350,7 @@ class TablesController extends Controller
         }));
 
         update_post_meta($id, '_ninja_table_columns', $filteredColumns);
+        ninjaTablesClearTableDataCache($id);
 
         if (empty($filteredColumns)) {
             NinjaTableItem::where('table_id', $id)->delete();

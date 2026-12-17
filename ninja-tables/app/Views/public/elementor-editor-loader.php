@@ -60,7 +60,8 @@
         function loadFor($scope) {
             var hasFooTable = $scope.find('table.ninja_footable').length > 0;
             var hasDataTable = $scope.find('table.ninja_datatable').length > 0;
-            if (!hasFooTable && !hasDataTable) {
+            var hasBuilder = $scope.find('.ntb_table_wrapper').length > 0;
+            if (!hasFooTable && !hasDataTable && !hasBuilder) {
                 return;
             }
 
@@ -75,6 +76,11 @@
                     return loadGroup('datatables');
                 });
             }
+            if (hasBuilder) {
+                ready = ready.then(function () {
+                    return loadGroup('builder');
+                });
+            }
 
             ready.then(function () {
                 if (hasFooTable && window.ninjaTableApp) {
@@ -82,6 +88,9 @@
                 }
                 if (hasDataTable && window.ninjaDataTableApp) {
                     window.ninjaDataTableApp.initTables($scope);
+                }
+                if (hasBuilder && window.ninjaTableBuilderApp) {
+                    window.ninjaTableBuilderApp.initTablesIn($scope);
                 }
             }).catch(function (e) {
                 console.error('Ninja Tables:', e);

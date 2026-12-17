@@ -144,6 +144,17 @@ class TableCssHelper
         return '';
     }
 
+    /**
+     * Border width in px, clamped to 1-5. 1 is the stylesheets' own width, so callers
+     * print no extra CSS for it and existing tables keep their look.
+     */
+    public static function extractBorderWidth(array $settings): int
+    {
+        $width = intval(Arr::get($settings, 'table_border_width', 1));
+
+        return max(1, min(5, $width));
+    }
+
     public static function extractFontSettings(array $settings): array
     {
         return [

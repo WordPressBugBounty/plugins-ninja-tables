@@ -6,7 +6,6 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-use NinjaTables\App\Helper\Helper;
 use NinjaTables\Framework\Support\Arr;
 
 /**
@@ -35,31 +34,29 @@ class DataTablesRowFormatter
 
     public static function escapeRowValues(array $rowData, array $columnTypeMap, bool $shortcodesRendered = false): array
     {
+        // Every key is source data: callers add DT_RowClass / ___row_settings___ after escaping.
         foreach ($rowData as $key => &$value) {
-            if (in_array($key, ['DT_RowClass', '___row_settings___'], true)) {
-                continue;
-            }
-
             $type = Arr::get($columnTypeMap, $key, 'text');
 
+            // URLs and alt text stay data (no HTML entities): every renderer attribute-escapes them on output.
             if ($type === 'image' && is_array($value)) {
-                if (isset($value['permalink'])) {
-                    $value['permalink'] = esc_url($value['permalink']);
-                }
-                if (isset($value['image_thumb'])) {
-                    $value['image_thumb'] = esc_url($value['image_thumb']);
-                }
-                if (isset($value['image_full'])) {
-                    $value['image_full'] = esc_url($value['image_full']);
+                foreach (['permalink', 'image_thumb', 'image_full'] as $urlKey) {
+                    if (isset($value[$urlKey])) {
+                        $value[$urlKey] = is_string($value[$urlKey]) ? esc_url_raw($value[$urlKey]) : '';
+                    }
                 }
                 if (isset($value['alt_text'])) {
-                    $value['alt_text'] = esc_attr($value['alt_text']);
+                    $value['alt_text'] = is_string($value['alt_text']) ? wp_strip_all_tags($value['alt_text']) : '';
+                }
+                // Other keys reach the page too (joined into the cell without Pro).
+                foreach (array_diff_key($value, array_flip(['permalink', 'image_thumb', 'image_full', 'alt_text'])) as $imageKey => $extra) {
+                    $value[$imageKey] = static::escapeHtmlDeep($extra);
                 }
                 continue;
             }
 
             if ($type === 'button' && is_string($value)) {
-                $value = Helper::sanitizeLinkValue($value);
+                $value = static::sanitizeLinkData($value);
                 continue;
             }
 
@@ -71,11 +68,46 @@ class DataTablesRowFormatter
 
             if (is_string($value)) {
                 $value = wp_kses_post(static::escapeNonTagOpeners($value));
+            } elseif (is_array($value)) {
+                // List cells (checkbox entries, multi-selects) are joined and rendered as HTML too.
+                $value = static::escapeHtmlDeep($value);
             }
         }
         unset($value);
 
         return $rowData;
+    }
+
+    /**
+     * Helper::sanitizeLinkValue() in data form: esc_url_raw() instead of esc_url(), so "&"
+     * is not sent as "&#038;" for renderers to escape again. A scheme-less value skips the
+     * URL filter; encode what could leave an href or form a tag.
+     */
+    protected static function sanitizeLinkData(string $value): string
+    {
+        $trimmed = trim($value);
+
+        if ($trimmed === '') {
+            return $value;
+        }
+
+        if (preg_match('#^[a-z][a-z0-9+.\-]*:#i', $trimmed) || strpos($trimmed, '//') === 0) {
+            $trimmed = esc_url_raw($trimmed);
+        } else {
+            $trimmed = wp_kses_bad_protocol($trimmed, wp_allowed_protocols());
+        }
+
+        return str_replace(['"', "'", '<', '>'], ['%22', '%27', '%3C', '%3E'], $trimmed);
+    }
+
+    /**
+     * Same cell filter as escapeRowValues(), applied to every string in a nested value.
+     */
+    public static function escapeHtmlDeep($value)
+    {
+        return map_deep($value, function ($item) {
+            return is_string($item) ? wp_kses_post(static::escapeNonTagOpeners($item)) : $item;
+        });
     }
 
     /**
@@ -104,7 +136,8 @@ class DataTablesRowFormatter
             $key  = Arr::get($col, 'key', '');
             $type = Arr::get($col, 'data_type', 'text');
 
-            if (Arr::get($col, 'enable_html_content') == 'true') {
+            // The header HTML toggle must not take URL cells out of URL sanitizing.
+            if (Arr::get($col, 'enable_html_content') == 'true' && !in_array($type, ['image', 'button'], true)) {
                 $type = 'html';
             }
 
@@ -155,7 +188,7 @@ class DataTablesRowFormatter
      */
     public static function getVerifiedLockedFilters($request)
     {
-        $raw = Arr::get($request, 'ninja_locked_filters', '');
+        $raw = static::signedPayload($request, 'ninja_locked_filters');
         $sig = Arr::get($request, 'ninja_locked_filters_sig', '');
 
         // Guard against array/non-string input (e.g. ninja_locked_filters[]=x),
@@ -164,7 +197,6 @@ class DataTablesRowFormatter
             return [];
         }
 
-        $raw = wp_unslash($raw);
         if (!hash_equals(wp_hash($raw), $sig)) {
             return [];
         }
@@ -204,16 +236,67 @@ class DataTablesRowFormatter
         return wp_hash('provider_scope|' . intval($tableId) . '|' . $scopeJson);
     }
 
+    /**
+     * Table-bound signature over a provider feed's locked filters ('' when none).
+     * getVerifiedLockedFilters() treats a missing payload as "no restriction"; feeds
+     * that require this signature (review tables) reject an omitted or swapped one.
+     */
+    public static function signProviderRows($tableId, $lockedJson)
+    {
+        return wp_hash('provider_rows|' . intval($tableId) . '|' . (string) $lockedJson);
+    }
+
+    /**
+     * The locked filters of a request signed by signProviderRows(), or null when the
+     * signature is missing, invalid or issued for another table.
+     */
+    public static function getSignedProviderRowsFilters($request, $tableId)
+    {
+        $raw = static::signedPayload($request, 'ninja_locked_filters');
+        $sig = Arr::get($request, 'ninja_rows_sig', '');
+
+        if (!is_string($raw) || !is_string($sig) || $sig === '') {
+            return null;
+        }
+
+        if (!hash_equals(static::signProviderRows($tableId, $raw), $sig)) {
+            return null;
+        }
+
+        if ($raw === '') {
+            return [];
+        }
+
+        $decoded = json_decode($raw, true);
+
+        return is_array($decoded) ? $decoded : null;
+    }
+
+    /**
+     * A signed payload exactly as the renderer signed it. The framework request is built
+     * before WordPress slashes the superglobals, yet strips slashes anyway, so it eats real
+     * backslashes such as the \u00e9 and \/ escapes wp_json_encode writes. Read the
+     * superglobal WordPress slashed and unslash it once instead.
+     */
+    protected static function signedPayload($request, $key)
+    {
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- public feed; the payload is verified by its signature
+        if (isset($_REQUEST[$key])) {
+            return wp_unslash($_REQUEST[$key]); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.NonceVerification.Recommended -- hashed and compared, never output
+        }
+
+        return Arr::get($request, $key, '');
+    }
+
     public static function getVerifiedProviderScope($request, $tableId)
     {
-        $raw = Arr::get($request, 'ninja_provider_scope', '');
+        $raw = static::signedPayload($request, 'ninja_provider_scope');
         $sig = Arr::get($request, 'ninja_provider_scope_sig', '');
 
         if (!is_string($raw) || !is_string($sig) || $raw === '' || $sig === '') {
             return [];
         }
 
-        $raw = wp_unslash($raw);
         if (!hash_equals(static::signProviderScope($raw, $tableId), $sig)) {
             return [];
         }

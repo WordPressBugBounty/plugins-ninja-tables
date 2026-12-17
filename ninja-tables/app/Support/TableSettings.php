@@ -138,6 +138,16 @@ class TableSettings
             "show_description"       => '0',
             "hide_header_row"        => '0',
             "show_row_data_modal"    => 'no',
+            // Row details (Pro)
+            "row_details_mode"         => 'popup',
+            "row_details_open_on"      => 'row',
+            "row_details_link_column"  => '',
+            "row_details_page_id"      => 0,
+            "row_details_title_column" => '',
+            "row_details_new_tab"      => 'no',
+            "row_details_noindex"      => 'no',
+            "row_details_logged_in_only" => 'no',
+            "row_details_details_public" => 'no',
             "hide_on_empty"          => '0',
             "hide_responsive_labels" => '0',
             'stackable'          => 'no',
@@ -145,6 +155,7 @@ class TableSettings
             'stacks_appearances' => array(),
             'table_font_family'  => 'inherit',
             'table_font_size'    => 14,
+            'table_border_width' => 1,
         );
         if ( ! $settings) {
             $defaults['css_classes'] = array(

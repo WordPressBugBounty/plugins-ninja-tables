@@ -3,8 +3,8 @@ Contributors: wpmanageninja, techjewel, adreastrian, heera
 Tags: table, table builder, pricing table, comparison table, product table
 Requires at least: 6.0
 Requires PHP: 7.4
-Tested up to: 7.1
-Stable tag: 5.5.3
+Tested up to: 7.2
+Stable tag: 5.5.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -392,7 +392,7 @@ Ninja Tables is the most beginner-friendly, non-techy, and easiest WordPress tab
 
 
 = Are tables SEO-friendly? =
-Yes! Any table you create with Ninja Tables is SEO-friendly, and all table data are visible to search engines.
+Yes. Tables are plain HTML tables with proper headings. With Legacy rendering, on either engine, every row is printed in the page HTML, so search engines and AI crawlers can read it directly (DataTables prints up to 2,000 rows). With Ajax rendering, rows load with JavaScript after the page: Google reads them, but crawlers that don't run JavaScript don't. If your table content must be readable by every crawler, use Legacy rendering.
 
 
 = Is Ninja Tables free? =
@@ -461,6 +461,27 @@ Ninja Tables [customer support](https://wpmanageninja.com/account/support-ticket
 
 == Changelog ==
 We released several updates for Ninja Tables in the years of development. These include improvements to the existing features and some wonderful additions to help you design tables more effectively.
+
+= 5.5.4 (Date: December 17, 2026) =
+* Added: No-code query builder for Custom SQL tables (Pro).
+* Added: Flip small-screen layout and a Load More button on DataTables and FooTable.
+* Added: Row Details - detail pages and link column alongside the popup (Pro).
+* Added: Row Grouping - group rows by a column value (Pro).
+* Added: Totals Row - sum, average, min, max or count per column (Pro).
+* Added: Totals Row and Row Grouping in the Elementor widget and Gutenberg block (Pro).
+* Added: Copy button - copy DataTables data to clipboard (Pro).
+* Added: Entries info ("Showing X of Y") on DataTables and FooTable.
+* Added: Elementor widget with the table's design settings.
+* Added: DataTables engine for WooCommerce Reviews tables.
+* Added: Filter bar layout, search by selected columns, and global and per-table design defaults.
+* Improved: Default table design - cleaner search, sort arrows and pagination.
+* Improved: Import screen - formats grouped by type.
+* Improved: Tables list search - find tables by ID or shortcode.
+* Improved: Front-end edit popups.
+* Fixed: Hardened table imports, public table data, permission checks, DataTables setup and Button column links.
+* Fixed: Price sorting in WooCommerce and FluentCart tables, JSON imports and Custom SQL sorting.
+* Fixed: Own-data-only tables showing other users' rows.
+* Fixed: DataTables header and totals text on dark themes.
 
 = 5.5.3 (Date: November 20, 2026) =
 * Security: Fixed a crafted block or admin link that could delete a table; admin REST URLs are now validated and never sent as JSONP.
@@ -655,6 +676,9 @@ We released several updates for Ninja Tables in the years of development. These 
 
 
 == Upgrade Notice ==
+
+= 5.5.4 =
+New features and security fixes. If you use Ninja Tables Pro, update it to 5.5.4 as well.
 
 = 5.5.3 =
 Security fix. If you use Ninja Tables Pro, update it to 5.5.3 as well.

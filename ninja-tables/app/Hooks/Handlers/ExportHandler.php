@@ -33,8 +33,8 @@ class ExportHandler
 
         $tableId = intval(Arr::get($request, 'table_id'));
 
-        if (!$tableId) {
-            return;
+        if (!TableExporter::isExportableTable($tableId)) {
+            wp_die(esc_html(__('Invalid table.', 'ninja-tables')), 404);
         }
 
         $format     = Sanitizer::sanitizeTextField(Arr::get($request, 'format'));
@@ -66,6 +66,14 @@ class ExportHandler
 
         $tableId = intval(Arr::get($request, 'table_id'));
         $format  = Sanitizer::sanitizeTextField(Arr::get($request, 'format'));
+
+        // Only ninja-table posts may be exported: any other ID would hand out that post and all its meta.
+        if (!TableExporter::isExportableTable($tableId)) {
+            if ($externalSource) {
+                return null;
+            }
+            wp_die(esc_html(__('Invalid table.', 'ninja-tables')), 404);
+        }
 
         return TableExporter::export($tableId, $format, $externalSource);
     }

@@ -32,6 +32,15 @@ class FluentFormsController extends Controller
             return;
         }
 
+        if ( ! FluentFormProvider::canViewEntries($id)) {
+            return $this->sendError([
+                'data' => [
+                    'message' => __('You do not have permission to view this form\'s entries.', 'ninja-tables'),
+                    'code'    => 'form_entries_forbidden'
+                ]
+            ], 403);
+        }
+
         $labels = (new FluentFormProvider())->getFields($id);
 
         return $this->sendSuccess([
@@ -53,6 +62,12 @@ class FluentFormsController extends Controller
             return $this->sendError([
                 'data' => ['message' => __('Invalid table.', 'ninja-tables')]
             ], 423);
+        }
+
+        if ( ! FluentFormProvider::canViewEntries($formId)) {
+            return $this->sendError([
+                'data' => ['message' => ['form' => __('You do not have permission to view this form\'s entries.', 'ninja-tables')]]
+            ], 403);
         }
 
         if ( ! $tableId) {
@@ -83,11 +98,13 @@ class FluentFormsController extends Controller
 
         $tableId = (new FluentFormProvider())->saveTable($form, $fields, $tableId, $formId);
 
-        // The engine picked at creation; FooTable stays the implicit default.
-        if ($isNewTable && $tableId && sanitize_key(Arr::get($request->all(), 'rendering_engine')) === 'datatables') {
-            $tableSettings            = ninjaTablesGetDefaultSettings();
-            $tableSettings['library'] = 'datatables';
-            update_post_meta($tableId, '_ninja_table_settings', ninja_tables_normalize_dt_css_classes($tableSettings));
+        // Copy the global defaults into every new table, whatever the engine, like the other
+        // sources. Without its own copy a table keeps reading the live defaults, so a later
+        // Global Appearance change would restyle it.
+        if ($isNewTable && $tableId) {
+            do_action('ninja_tables/update_table_settings', $tableId, [
+                'request_data' => ['rendering_engine' => sanitize_key(Arr::get($request->all(), 'rendering_engine'))],
+            ]);
         }
 
         return $this->sendSuccess([

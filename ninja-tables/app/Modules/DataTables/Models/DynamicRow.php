@@ -10,6 +10,9 @@ use NinjaTables\Framework\Support\Arr;
 
 class DynamicRow
 {
+    // Most decimals a Totals Row total shows (_dtTotals.mjs MAX_DECIMALS).
+    const TOTAL_MAX_DECIMALS = 10;
+
     private $restrictOwnerId = null;
     protected $tableId;
 
@@ -24,6 +27,27 @@ class DynamicRow
      * @var array
      */
     protected $failedRows = [];
+
+    /**
+     * Column keys the visitor's search is limited to ("Search in" picker), or null for all.
+     *
+     * @var array|null
+     */
+    protected $searchInKeys = null;
+
+    /**
+     * Lowercased, sanitized names of columns visitors may not search, filter or list.
+     *
+     * @var array
+     */
+    protected $hiddenColumns = [];
+
+    /**
+     * Lowercased, sanitized names of the only columns visitor filters may target, or null for no limit.
+     *
+     * @var array|null
+     */
+    protected $filterColumns = null;
 
     public function __construct($tableId)
     {
@@ -45,6 +69,115 @@ class DynamicRow
         $this->restrictOwnerId = ($ownerId === null) ? null : (int) $ownerId;
 
         return $this;
+    }
+
+    /**
+     * Limit the global search to these column keys (the front-end "Search in" picker).
+     * Keys are only ever compared with the table's own columns, never used in SQL as given.
+     * An empty list, or one matching no column, means every searchable column (the default).
+     *
+     * @param array|null $keys
+     * @return $this
+     */
+    public function setSearchColumns($keys)
+    {
+        $this->searchInKeys = (is_array($keys) && $keys) ? array_values(array_map('strval', $keys)) : null;
+
+        return $this;
+    }
+
+    /**
+     * Keep these column keys ("Details only" while row details are on) out of the
+     * search, the visitor's filters (withoutHiddenColumns()) and getDistinctValues().
+     *
+     * @param array $keys
+     * @return $this
+     */
+    public function hideColumns($keys)
+    {
+        $this->hiddenColumns = [];
+        foreach ((array) $keys as $key) {
+            if (is_scalar($key) && (string) $key !== '') {
+                $this->hiddenColumns[] = strtolower($this->tableManager->sanitizeColumnName((string) $key));
+            }
+        }
+
+        return $this;
+    }
+
+    /**
+     * Limit the visitor's filters (withoutHiddenColumns()) to these column keys. Deleted
+     * columns stay in the database table and system columns are always there, so a filter
+     * on them would let a visitor test their values through the row counts.
+     *
+     * @param array $keys
+     * @return $this
+     */
+    public function allowFilterColumns($keys)
+    {
+        $this->filterColumns = [];
+        foreach ((array) $keys as $key) {
+            if (is_scalar($key) && (string) $key !== '') {
+                $this->filterColumns[] = strtolower($this->tableManager->sanitizeColumnName((string) $key));
+            }
+        }
+
+        return $this;
+    }
+
+    protected function isHiddenColumn($key)
+    {
+        return $this->hiddenColumns
+            && in_array(strtolower($this->tableManager->sanitizeColumnName((string) $key)), $this->hiddenColumns, true);
+    }
+
+    protected function isFilterableByVisitor($key)
+    {
+        return is_scalar($key)
+            && !$this->isHiddenColumn($key)
+            && ($this->filterColumns === null
+                || in_array(strtolower($this->tableManager->sanitizeColumnName((string) $key)), $this->filterColumns, true));
+    }
+
+    /**
+     * The visitor's filters without hidden columns; a filter left with no column is dropped.
+     * Shortcode-locked filters are not passed here, so they keep restricting the rows.
+     *
+     * @param array $filters
+     * @return array
+     */
+    public function withoutHiddenColumns($filters)
+    {
+        if ((!$this->hiddenColumns && $this->filterColumns === null) || !is_array($filters)) {
+            return $filters;
+        }
+
+        $visible = [];
+        foreach ($filters as $index => $filter) {
+            if (!is_array($filter)) {
+                continue;
+            }
+
+            // Same column choice as applyCustomFilters(): "columns" when given, else "column".
+            $columns = Arr::get($filter, 'columns', []);
+            if (!empty($columns) && is_array($columns)) {
+                $filter['columns'] = array_values(array_filter($columns, function ($column) {
+                    return $this->isFilterableByVisitor($column);
+                }));
+                if (!$filter['columns']) {
+                    continue;
+                }
+            } else {
+                $column = Arr::get($filter, 'column');
+                if ($column !== null && $column !== '' && !$this->isFilterableByVisitor($column)) {
+                    continue;
+                }
+            }
+
+            $visible[$index] = $filter;
+        }
+
+        return $visible;
     }
 
     private function applyOwnerScope($query)
@@ -160,10 +293,18 @@ class DynamicRow
             return null;
         }
 
-        return $this->newQuery()->where(DynamicTableManager::COL_ID, $rowId)->first();
+        $query = $this->newQuery()->where(DynamicTableManager::COL_ID, $rowId);
+        $this->applyOwnerScope($query);
+
+        return $query->first();
     }
 
-    public function getAll($perPage = 20, $page = 1, $orderBy = null, $order = 'ASC', $search = null, $customFilters = [])
+    /**
+     * @param string|null $thenBy    a second column to order by (Row Grouping: the group
+     *                               column comes first, the visitor's sort within it)
+     * @param string      $thenOrder ASC|DESC for $thenBy
+     */
+    public function getAll($perPage = 20, $page = 1, $orderBy = null, $order = 'ASC', $search = null, $customFilters = [], $thenBy = null, $thenOrder = 'ASC')
     {
         if (!$this->tableExists()) {
             return [];
@@ -180,7 +321,6 @@ class DynamicRow
             $this->getColumnKeys()
         );
         $orderBy = in_array($orderBy, $allowedOrderBy) ? $orderBy : DynamicTableManager::COL_POSITION;
-        $order          = strtoupper($order) === 'DESC' ? 'DESC' : 'ASC';
 
         $query = $this->newQuery();
 
@@ -188,21 +328,13 @@ class DynamicRow
         $this->applyCustomFilters($query, $customFilters);
         $this->applyOwnerScope($query);
 
-        $column = Arr::first($this->columns, function ($column) use ($orderBy) {
-            return $this->tableManager->sanitizeColumnName(Arr::get($column, 'key', '')) === $orderBy;
-        });
-
-        // Cells are stored as text, so date and number columns need their own ordering
-        $type   = Arr::get($column, 'data_type');
-        $sorted = $type === 'date' && DateSort::orderBy($query, "`{$orderBy}`", [], $order, $column);
-        if (!$sorted && $type === 'number') {
-            // Non-numeric text casts to 0; the raw value keeps those in text order
-            $query->orderByRaw(NumericFilter::castExpression($orderBy, $column) . " {$order}")
-                  ->orderBy($orderBy, $order);
-            $sorted = true;
-        }
-        if (!$sorted) {
-            $query->orderBy($orderBy, $order);
+        if ($thenBy !== null) {
+            $this->applyGroupOrder($query, $orderBy, $order);
+            if ($thenBy !== $orderBy && in_array($thenBy, $allowedOrderBy, true)) {
+                $this->applyOrder($query, $thenBy, $thenOrder);
+            }
+        } else {
+            $this->applyOrder($query, $orderBy, $order);
         }
 
         // Stable tie-breaker so offset paging can't drop/duplicate rows that
@@ -216,6 +348,138 @@ class DynamicRow
                         ->get();
 
         return is_array($results) ? $results : $results->toArray();
+    }
+
+    // Order by one (allow-listed, sanitized) column. Cells are stored as text, so date and
+    // number columns need their own ordering.
+    private function applyOrder($query, $orderBy, $order)
+    {
+        $order  = strtoupper((string) $order) === 'DESC' ? 'DESC' : 'ASC';
+        $column = Arr::first($this->columns, function ($column) use ($orderBy) {
+            return $this->tableManager->sanitizeColumnName(Arr::get($column, 'key', '')) === $orderBy;
+        });
+
+        $type   = Arr::get($column, 'data_type');
+        $sorted = $type === 'date' && DateSort::orderBy($query, "`{$orderBy}`", [], $order, $column);
+        if (!$sorted && $type === 'number') {
+            // Non-numeric text casts to 0; the raw value keeps those in text order
+            $query->orderByRaw(NumericFilter::castExpression($orderBy, $column) . " {$order}")
+                  ->orderBy($orderBy, $order);
+            $sorted = true;
+        }
+        if (!$sorted) {
+            $query->orderBy($orderBy, $order);
+        }
+    }
+
+    /**
+     * Row Grouping: order by the group column so each group's rows sit together, as groupsOf()
+     * groups them: every clause reads the cell with NULL as empty, so the empty group's rows tie
+     * (the visitor's sort then orders them) and sit after the others; the column itself comes
+     * last, so a date or number ordering that ties different texts ("1", "1.0") keeps each together.
+     */
+    private function applyGroupOrder($query, $orderBy, $order)
+    {
+        $order  = strtoupper((string) $order) === 'DESC' ? 'DESC' : 'ASC';
+        $column = Arr::first($this->columns, function ($column) use ($orderBy) {
+            return $this->tableManager->sanitizeColumnName(Arr::get($column, 'key', '')) === $orderBy;
+        });
+        // $orderBy is allow-listed and sanitized by getAll().
+        $value = "COALESCE(`{$orderBy}`, '')";
+
+        $query->orderByRaw("({$value} = '') ASC");
+
+        $type = Arr::get($column, 'data_type');
+        if ($type === 'date') {
+            DateSort::orderBy($query, $value, [], $order, $column);
+        } elseif ($type === 'number') {
+            $query->orderByRaw(str_replace("`{$orderBy}`", $value, NumericFilter::castExpression($orderBy, $column)) . " {$order}");
+        }
+
+        $query->orderByRaw("{$value} {$order}");
+    }
+
+    /**
+     * Row Grouping: the group of each given row and how many rows matching the search and
+     * filters (the same scope as count()) each of those groups holds.
+     *
+     * The database decides what "the same value" is (the column's collation, as for the
+     * ORDER BY that keeps a group's rows together), so a row's group and its count always
+     * agree: "Apple" and "apple" are one group wherever the collation says so. An empty cell
+     * and NULL are one group. Each group is named by its lowest value.
+     *
+     * @param string $columnKey the column's key
+     * @param array  $rowIds    the ids of the rows on the page
+     * @return array ['keys' => row id => group name, 'counts' => group name => int]
+     */
+    public function groupsOf($columnKey, $rowIds, $search = null, $customFilters = [])
+    {
+        $empty = ['keys' => [], 'counts' => []];
+        if (!$this->tableExists() || !is_array($rowIds) || !$rowIds) {
+            return $empty;
+        }
+
+        $colName = $this->tableManager->sanitizeColumnName($columnKey);
+        if (!in_array($colName, $this->tableManager->getExistingColumns(), true) || $this->isHiddenColumn($columnKey)) {
+            return $empty;
+        }
+
+        $rowIds = array_values(array_unique(array_map('intval', $rowIds)));
+        // $colName is sanitized and checked against the real columns; values go in as bindings.
+        $value = "COALESCE(`{$colName}`, '')";
+
+        $pageValues = [];
+        foreach ($this->newQuery()->whereIn(DynamicTableManager::COL_ID, $rowIds)->selectRaw("{$value} AS nt_value")->get() as $row) {
+            $pageValues[] = (string) Arr::get((array) $row, 'nt_value', '');
+        }
+        $pageValues = array_values(array_unique($pageValues));
+        if (!$pageValues) {
+            return $empty;
+        }
+
+        // The page's groups over every matching row (an IN on the column matches like GROUP BY).
+        $placeholders = implode(', ', array_fill(0, count($pageValues), '?'));
+        $groups       = $this->scopedQuery($search, $customFilters)
+            ->whereRaw("{$value} IN ({$placeholders})", $pageValues)
+            ->selectRaw("MIN({$value}) AS nt_group, COUNT(*) AS nt_count")
+            ->groupByRaw($value)
+            ->get();
+
+        $names  = [];
+        $counts = [];
+        foreach ($groups as $group) {
+            $group           = (array) $group;
+            $name            = (string) Arr::get($group, 'nt_group', '');
+            $names[]         = $name;
+            $counts[$name]   = (int) Arr::get($group, 'nt_count', 0);
+        }
+        if (!$names) {
+            return $empty;
+        }
+
+        // Each page row's group, compared by the database exactly as it grouped them.
+        $cases    = [];
+        $bindings = [];
+        foreach ($names as $i => $name) {
+            $cases[]    = "WHEN {$value} = ? THEN ?";
+            $bindings[] = $name;
+            $bindings[] = $i;
+        }
+        $keys = [];
+        $rows = $this->newQuery()
+            ->whereIn(DynamicTableManager::COL_ID, $rowIds)
+            ->select(DynamicTableManager::COL_ID)
+            ->selectRaw('CASE ' . implode(' ', $cases) . ' END AS nt_group_index', $bindings)
+            ->get();
+        foreach ($rows as $row) {
+            $row   = (array) $row;
+            $index = Arr::get($row, 'nt_group_index');
+            if ($index !== null && isset($names[(int) $index])) {
+                $keys[(int) Arr::get($row, DynamicTableManager::COL_ID)] = $names[(int) $index];
+            }
+        }
+
+        return ['keys' => $keys, 'counts' => $counts];
     }
 
     public function count($search = null, $customFilters = [])
@@ -233,6 +497,202 @@ class DynamicRow
         return (int) $query->count();
     }
 
+    /**
+     * Totals Row: one total per column over every row the search and filters match
+     * (the same scope as count()). A cell is read like the browser reads it
+     * (_dtTotals.mjs toNumber): tags and <del> prices dropped, then everything but
+     * digits . , -, then the column's separators; a cell that is not one number is skipped.
+     *
+     * @param array $totals column key => sum|avg|min|max|count
+     * @return array ['totals' => key => float|int|null, 'decimals' => key => int (most decimals in a cell, max TOTAL_MAX_DECIMALS)]
+     */
+    public function aggregate($totals, $search = null, $customFilters = [])
+    {
+        $empty = ['totals' => [], 'decimals' => []];
+        if (!$this->tableExists() || !is_array($totals) || !$totals) {
+            return $empty;
+        }
+
+        $existing = $this->tableManager->getExistingColumns();
+        $picked   = [];
+        foreach ($totals as $key => $fn) {
+            if (!in_array($fn, ['sum', 'avg', 'min', 'max', 'count'], true)) {
+                continue;
+            }
+            $colName = $this->tableManager->sanitizeColumnName($key);
+            if (in_array($colName, $existing, true)) {
+                $column   = $this->getColumnBySanitizedName($colName);
+                $picked[] = [
+                    'key'   => (string) $key,
+                    'fn'    => $fn,
+                    'col'   => $colName,
+                    'comma' => $column && Arr::get($column, 'decimalSeparator') === ',',
+                ];
+            }
+        }
+        if (!$picked) {
+            return $empty;
+        }
+
+        return $this->useSqlTotals()
+            ? $this->aggregateInSql($picked, $search, $customFilters)
+            : $this->aggregateInPhp($picked, $search, $customFilters);
+    }
+
+    /**
+     * Whether the database can read cells itself (REGEXP_REPLACE: MySQL 8.0.4+, MariaDB 10.0.5+).
+     * Older servers total in PHP instead.
+     */
+    protected function useSqlTotals()
+    {
+        static $supported = null;
+        if ($supported === null) {
+            global $wpdb;
+            $info = (string) $wpdb->db_server_info();
+            if (stripos($info, 'mariadb') !== false) {
+                // e.g. "5.5.5-10.6.12-MariaDB": the MariaDB version follows the 5.5.5- prefix.
+                $version   = preg_match('/(\d+\.\d+\.\d+)-MariaDB/i', $info, $m) ? $m[1] : '0';
+                $supported = version_compare($version, '10.0.5', '>=');
+            } else {
+                $supported = version_compare((string) $wpdb->db_version(), '8.0.4', '>=');
+            }
+        }
+
+        return $supported;
+    }
+
+    private function aggregateInSql($picked, $search, $customFilters)
+    {
+        $sqlFns = ['sum' => 'SUM', 'avg' => 'AVG', 'min' => 'MIN', 'max' => 'MAX', 'count' => 'COUNT'];
+        // The patterns go in as bindings: the query builder reads any "?" in raw SQL as a placeholder.
+        $tagsPattern  = '<del>.*?</del>|<[^>]*>';
+        $otherPattern = '[^0-9.,-]';
+        // One number, as JavaScript's Number() takes it: "1.", ".5", "-7"; not "1-2" or "1.2.3".
+        $onePattern = '^-?([0-9]+[.]?[0-9]*|[.][0-9]+)$';
+
+        $selects  = [];
+        $bindings = [];
+        foreach ($picked as $i => $p) {
+            // $p['col'] is sanitized and checked against the real columns; the rest is static SQL.
+            $clean = "REGEXP_REPLACE(REGEXP_REPLACE(`{$p['col']}`, ?, ''), ?, '')";
+            $clean = $p['comma']
+                ? "REPLACE(REPLACE({$clean}, '.', ''), ',', '.')"
+                : "REPLACE({$clean}, ',', '')";
+            $cleanBindings = [$tagsPattern, $otherPattern];
+
+            // 12 decimals while totalling so rounding each cell never adds up; display keeps at most 10.
+            $selects[] = $sqlFns[$p['fn']] . "(CASE WHEN {$clean} REGEXP ? THEN CAST({$clean} AS DECIMAL(38,12)) END) AS `nt_total_{$i}`";
+            $bindings  = array_merge($bindings, $cleanBindings, [$onePattern], $cleanBindings);
+
+            $decimals  = "IF(LOCATE('.', {$clean}) = 0, 0, CHAR_LENGTH(TRIM(TRAILING '0' FROM {$clean})) - LOCATE('.', {$clean}))";
+            $selects[] = "MAX(CASE WHEN {$clean} REGEXP ? THEN {$decimals} END) AS `nt_dec_{$i}`";
+            $bindings  = array_merge($bindings, $cleanBindings, [$onePattern], $cleanBindings, $cleanBindings, $cleanBindings);
+        }
+
+        $query = $this->scopedQuery($search, $customFilters);
+        $row   = (array) $query->selectRaw(implode(', ', $selects), $bindings)->first();
+
+        $out = ['totals' => [], 'decimals' => []];
+        foreach ($picked as $i => $p) {
+            $value = Arr::get($row, "nt_total_{$i}");
+            if ($p['fn'] === 'count') {
+                $out['totals'][$p['key']] = (int) $value;
+            } else {
+                $out['totals'][$p['key']] = $value === null ? null : (float) $value;
+            }
+            $out['decimals'][$p['key']] = min(self::TOTAL_MAX_DECIMALS, (int) Arr::get($row, "nt_dec_{$i}", 0));
+        }
+
+        return $out;
+    }
+
+    // Older databases: read the matching cells in batches and total them here.
+    private function aggregateInPhp($picked, $search, $customFilters)
+    {
+        $numbers  = array_fill(0, count($picked), []);
+        $decimals = array_fill(0, count($picked), 0);
+        $cols     = array_values(array_unique(array_column($picked, 'col')));
+        $lastId   = 0;
+        $batch    = 5000;
+
+        do {
+            $rows = $this->scopedQuery($search, $customFilters)
+                ->select(array_merge([DynamicTableManager::COL_ID], $cols))
+                ->where(DynamicTableManager::COL_ID, '>', $lastId)
+                ->orderBy(DynamicTableManager::COL_ID, 'ASC')
+                ->limit($batch)
+                ->get();
+            $rows = is_array($rows) ? $rows : $rows->toArray();
+
+            foreach ($rows as $row) {
+                $row    = (array) $row;
+                $lastId = (int) $row[DynamicTableManager::COL_ID];
+                foreach ($picked as $i => $p) {
+                    $number = self::readTotalNumber(Arr::get($row, $p['col']), $p['comma']);
+                    if ($number !== null) {
+                        $numbers[$i][] = $number[0];
+                        $decimals[$i]  = max($decimals[$i], $number[1]);
+                    }
+                }
+            }
+        } while (count($rows) === $batch);
+
+        $out = ['totals' => [], 'decimals' => []];
+        foreach ($picked as $i => $p) {
+            $list = $numbers[$i];
+            if ($p['fn'] === 'count') {
+                $value = count($list);
+            } elseif (!$list) {
+                $value = null;
+            } elseif ($p['fn'] === 'sum') {
+                $value = (float) array_sum($list);
+            } elseif ($p['fn'] === 'avg') {
+                $value = array_sum($list) / count($list);
+            } else {
+                $value = (float) ($p['fn'] === 'min' ? min($list) : max($list));
+            }
+            $out['totals'][$p['key']]   = $value;
+            $out['decimals'][$p['key']] = min(self::TOTAL_MAX_DECIMALS, $decimals[$i]);
+        }
+
+        return $out;
+    }
+
+    /**
+     * A cell as [number, decimals] or null, the same way the browser reads it (_dtTotals.mjs toNumber).
+     *
+     * @param mixed $value
+     * @param bool  $comma the column uses ',' as its decimal separator
+     * @return array|null
+     */
+    public static function readTotalNumber($value, $comma = false)
+    {
+        if ($value === null || $value === '' || is_array($value) || is_object($value)) {
+            return null;
+        }
+        $text = preg_replace('/<del>.*?<\/del>|<[^>]*>/', '', (string) $value);
+        $text = preg_replace('/[^0-9.,-]+/', '', (string) $text);
+        $text = $comma ? str_replace(',', '.', str_replace('.', '', $text)) : str_replace(',', '', $text);
+        if (!preg_match('/^-?(\d+\.?\d*|\.\d+)$/', $text)) {
+            return null;
+        }
+        $dot      = strpos($text, '.');
+        $decimals = $dot === false ? 0 : strlen(rtrim(substr($text, $dot + 1), '0'));
+
+        return [(float) $text, $decimals];
+    }
+
+    // The rows count() would count: search, custom filters, owner scope.
+    private function scopedQuery($search, $customFilters)
+    {
+        $query = $this->newQuery();
+        $this->applySearchConditions($query, $search);
+        $this->applyCustomFilters($query, $customFilters);
+        $this->applyOwnerScope($query);
+
+        return $query;
+    }
+
     public function getDistinctValues($columnKey, $search = null, $customFilters = [])
     {
         if (!$this->tableExists()) {
@@ -240,7 +700,7 @@ class DynamicRow
         }
 
         $colName = $this->tableManager->sanitizeColumnName($columnKey);
-        if (!in_array($colName, $this->tableManager->getExistingColumns(), true)) {
+        if (!in_array($colName, $this->tableManager->getExistingColumns(), true) || $this->isHiddenColumn($columnKey)) {
             return [];
         }
 
@@ -362,16 +822,24 @@ class DynamicRow
         $existingColumns = $this->tableManager->getExistingColumns();
         $searchColumns   = [];
 
+        $allSearchable = [];
+        $picked        = [];
         foreach ($this->columns as $column) {
-            if (Arr::get($column, 'unfilterable') === 'yes') {
+            if (Arr::get($column, 'unfilterable') === 'yes' || $this->isHiddenColumn(Arr::get($column, 'key', ''))) {
                 continue;
             }
 
             $sanitizedKey = $this->tableManager->sanitizeColumnName(Arr::get($column, 'key', ''));
             if (in_array($sanitizedKey, $existingColumns)) {
-                $searchColumns[] = $sanitizedKey;
+                $allSearchable[] = $sanitizedKey;
+                if ($this->searchInKeys !== null && in_array((string) Arr::get($column, 'key', ''), $this->searchInKeys, true)) {
+                    $picked[] = $sanitizedKey;
+                }
             }
         }
+
+        // "Search in" picker: only the picked columns; none valid picked -> all, as before.
+        $searchColumns = $picked ? $picked : $allSearchable;
 
         if (empty($searchColumns)) {
             return;
@@ -416,8 +884,9 @@ class DynamicRow
                         $targetColumns[] = $sanitized;
                     }
                 }
-            } elseif (Arr::get($filter, 'column')) {
-                $sanitized = $this->tableManager->sanitizeColumnName(Arr::get($filter, 'column'));
+            } elseif (is_scalar(Arr::get($filter, 'column')) && (string) Arr::get($filter, 'column') !== '') {
+                // A column may be keyed "0", so test for an empty key, not a falsy one.
+                $sanitized = $this->tableManager->sanitizeColumnName((string) Arr::get($filter, 'column'));
                 if (in_array($sanitized, $existingColumns)) {
                     $targetColumns[] = $sanitized;
                 }

@@ -13,6 +13,7 @@ class InlineScript
 {
     public static function window($name, $data, $hook = 'wp_footer', $priority = 10)
     {
+        // Markup kept exactly as it has always been: tables' page output must not change shape.
         $print = function () use ($name, $data) {
             ?>
             <script type="text/javascript">
@@ -43,8 +44,25 @@ class InlineScript
             return false;
         }
 
+        return static::inElementorEditor();
+    }
+
+    /**
+     * The Elementor editor requests: the editor page itself and its elementor_ajax renders.
+     */
+    public static function inElementorEditor()
+    {
         $action = isset($_REQUEST['action']) ? sanitize_key(wp_unslash($_REQUEST['action'])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only context check
 
         return is_admin() && in_array($action, ['elementor', 'elementor_ajax'], true);
+    }
+
+    /**
+     * The `window[name] = {...}` script tag as a string, for callers that return HTML.
+     */
+    public static function tag($name, $data)
+    {
+        return '<script type="text/javascript">window[\'' . esc_js($name) . '\'] = '
+            . wp_json_encode($data, JSON_HEX_TAG | JSON_HEX_AMP) . ';</script>';
     }
 }

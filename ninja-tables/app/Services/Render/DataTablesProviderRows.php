@@ -24,12 +24,14 @@ class DataTablesProviderRows
     public static function get($tableId, array $settings, array $lockedFilters = [], array $scope = [])
     {
         $maxRows = intval(apply_filters('ninja_tables_public_max_rows', 3000));
-        $skip    = max(0, intval(Arr::get($settings, 'skip_rows', 0)));
-        $limit   = intval(Arr::get($settings, 'limit_rows', 0));
-
-        if ($limit <= 0 || $limit > $maxRows) {
-            $limit = $maxRows;
-        }
+        // The window comes from the table's own settings, never from the request.
+        list($skip, $limit) = PublicRowWindow::resolve(
+            $tableId,
+            Arr::get($settings, 'skip_rows', 0),
+            Arr::get($settings, 'limit_rows', 0),
+            true,
+            $maxRows
+        );
 
         // Same server-side own-rows enforcement as the FooTable public feed.
         $ownOnly = (bool) apply_filters('ninja_tables_public_force_own_only', false, $tableId);
@@ -69,6 +71,7 @@ class DataTablesProviderRows
         // FluentCart and WooCommerce rows have no stored id; bulk compare / bulk add to
         // cart key rows by index, as on FooTable.
         $indexRowIds       = in_array(ninja_table_get_data_provider($tableId), ['wp_fct', 'wp_woo'], true);
+        $rowDetails        = RowDetails::context($tableId, $columns);
 
         $result  = [];
         $counter = 0;
@@ -91,6 +94,7 @@ class DataTablesProviderRows
                 DataTablesRowFormatter::escapeRowValues($row, $columnTypeMap, $shortcodesRendered),
                 $trusted
             );
+            $row = RowDetails::applyToRow($row, $indexRowIds ? 0 : $rowId, $rowDetails);
 
             $row['DT_RowClass'] = 'ninja_table_row_' . $counter . ($rowId ? ' nt_row_id_' . intval($rowId) : '');
 
@@ -106,7 +110,68 @@ class DataTablesProviderRows
     }
 
     /**
-     * Column keys whose provider output is sent as-is, like FooTable does. WP Posts
+     * Provider rows for the admin rows grid, which renders cells as HTML: escaped by the
+     * same policy as the public feed, so source data (post titles, entries, meta) can
+     * never run script in an admin's browser.
+     */
+    public static function escapeForAdmin($tableId, array $items)
+    {
+        $columns = ninja_table_get_table_columns($tableId, 'admin') ?: [];
+        $typeMap = DataTablesRowFormatter::buildColumnTypeMap($columns);
+        $trusted = static::trustedHtmlColumns($tableId, $columns);
+
+        foreach ($items as &$item) {
+            // Providers hand rows back as arrays or as database row objects.
+            $item = is_object($item) ? (array) $item : $item;
+            if (!is_array($item) || !isset($item['values']) || !(is_array($item['values']) || is_object($item['values']))) {
+                continue;
+            }
+
+            $values         = (array) $item['values'];
+            $item['values'] = array_replace(
+                DataTablesRowFormatter::escapeRowValues($values, $typeMap),
+                array_intersect_key($values, $trusted)
+            );
+        }
+        unset($item);
+
+        return $items;
+    }
+
+    /**
+     * FooTable rows (AJAX feed, legacy render, [ninja_table_cell], block preview) escaped like the
+     * DataTables rows above. Shortcode-trusted tables (manual rows, opted-in) are sent as-is.
+     */
+    public static function escapeFooTableRows($tableId, $rows, $columns = null)
+    {
+        if (!is_array($rows) || ninja_tables_provider_executes_shortcodes($tableId)) {
+            return $rows;
+        }
+
+        if (!is_array($columns)) {
+            $columns = ninja_table_get_table_columns($tableId, 'public') ?: [];
+        }
+
+        $columnTypeMap  = DataTablesRowFormatter::buildColumnTypeMap($columns);
+        $trustedColumns = static::trustedHtmlColumns($tableId, $columns);
+
+        foreach ($rows as $index => $row) {
+            if (!is_array($row)) {
+                $rows[$index] = DataTablesRowFormatter::escapeHtmlDeep($row);
+                continue;
+            }
+
+            $rows[$index] = array_replace(
+                DataTablesRowFormatter::escapeRowValues($row, $columnTypeMap),
+                array_intersect_key($row, $trustedColumns)
+            );
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Column keys whose provider output is sent as-is on both engines. WP Posts
      * "Shortcode / HTML" columns are admin-authored templates whose post/meta/ACF
      * placeholders Pro already escapes; wp_kses_post would strip their iframes/inputs.
      */

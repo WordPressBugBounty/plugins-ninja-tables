@@ -9,6 +9,7 @@ if (!defined('ABSPATH')) {
 /**
  * Base for importers that pull tables out of other table plugins.
  */
+use NinjaTables\App\Helper\ColumnHelper;
 use NinjaTables\App\Modules\DataTables\Database\DynamicTableManager;
 use NinjaTables\App\Services\Table\Engine;
 use NinjaTables\App\Services\Table\RowWriter;
@@ -108,7 +109,7 @@ abstract class BaseAdapter
         foreach ($headers as $key => $name) {
             $ninjaTableColumns[] = array(
                 'key'         => $key,
-                'name'        => $name,
+                'name'        => ColumnHelper::safeName($name),
                 'breakpoints' => '',
                 'data_type'   => 'text'
             );

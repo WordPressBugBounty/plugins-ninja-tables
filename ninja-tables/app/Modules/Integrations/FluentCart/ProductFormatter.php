@@ -479,7 +479,12 @@ class ProductFormatter
         $comparedPrice  = Arr::get($row, 'variants.0.compare_price');
         $formattedPrice = CurrencySettings::getFormattedPrice($comparedPrice);
 
-        $value = '<div class="nt_fct_product_price_wrapper">';
+        // Numeric sort key read by the table JS: the current (selling) price, never the
+        // struck-out compare price. FluentCart stores prices in cents.
+        $sortCents = Arr::get($row, 'variants.0.item_price');
+        $sortValue = is_numeric($sortCents) ? (string)((float)$sortCents / 100) : '';
+
+        $value = '<div class="nt_fct_product_price_wrapper" data-nt-sort-value="' . esc_attr($sortValue) . '">';
 
         if ($comparedPrice) {
             $value .= '<span><del class="nt-fct-compared-price" data-compared_price="' . esc_attr(

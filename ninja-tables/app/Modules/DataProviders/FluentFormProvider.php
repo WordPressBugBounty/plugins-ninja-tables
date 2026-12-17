@@ -6,6 +6,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+use NinjaTables\Framework\Foundation\Exceptions\HttpException;
 use NinjaTables\Framework\Support\Arr;
 use NinjaTables\Framework\Support\Collection;
 use NinjaTables\Framework\Support\Sanitizer;
@@ -16,6 +17,97 @@ class FluentFormProvider extends BaseProvider
     public function key()
     {
         return 'fluent-form';
+    }
+
+    public function register()
+    {
+        parent::register();
+
+        add_filter('ninja_tables_public_row_cap', [$this, 'publicRowCap'], 10, 2);
+        add_filter('ninja_tables_before_update_settings', [$this, 'guardColumnSettings'], 10, 2);
+    }
+
+    /**
+     * The column list picks which entry fields a form table publishes, and data() serves them
+     * past Fluent Forms' own entry permission. So a user who can't view the form's entries may
+     * rename, reorder, restyle or remove columns, but not add a form field.
+     */
+    public function guardColumnSettings($columns, $tableId = null)
+    {
+        $tableId = intval($tableId);
+        if (!$tableId || !is_array($columns) || ninja_table_get_data_provider($tableId) !== $this->key()) {
+            return $columns;
+        }
+
+        $formId = intval(get_post_meta($tableId, '_ninja_tables_data_provider_ff_form_id', true));
+        if (static::canViewEntries($formId)) {
+            return $columns;
+        }
+
+        // The editor's view of the stored columns: older imports lack original_name, and the
+        // editor sends back the key it filled in, which is not a new field.
+        $stored = ninja_table_get_table_columns($tableId, 'admin');
+        $added  = array_diff(self::fieldNames($columns), self::fieldNames(is_array($stored) ? $stored : []));
+
+        if ($added) {
+            // The router answers with this 403 before anything is saved.
+            throw new HttpException(
+                403,
+                __('You do not have permission to view this form\'s entries, so you cannot add its fields to the table. Ask a site administrator to add them.', 'ninja-tables'),
+                'ninja_tables_form_fields_restricted'
+            );
+        }
+
+        return $columns;
+    }
+
+    private static function fieldNames(array $columns)
+    {
+        $names = [];
+        foreach ($columns as $column) {
+            $name = is_array($column) ? (string)Arr::get($column, 'original_name', '') : '';
+            if ($name !== '') {
+                $names[] = $name;
+            }
+        }
+
+        return array_unique($names);
+    }
+
+    /**
+     * The table's entry limit bounds what the public feeds may serve.
+     */
+    public function publicRowCap($cap, $tableId)
+    {
+        if (ninja_table_get_data_provider($tableId) !== $this->key()) {
+            return $cap;
+        }
+
+        $entryLimit = (int)get_post_meta($tableId, '_ninja_tables_data_provider_ff_entry_limit', true);
+
+        if ($entryLimit <= 0) {
+            return $cap;
+        }
+
+        // Same filter data() applies, so the feeds show what the server render shows.
+        $formId     = get_post_meta($tableId, '_ninja_tables_data_provider_ff_form_id', true);
+        $entryLimit = intval(apply_filters('ninja_tables_fluentform_per_page', $entryLimit, $tableId, $formId));
+
+        return $entryLimit > 0 ? $entryLimit : $cap;
+    }
+
+    /**
+     * A table publishes the form's entries, so binding one needs Fluent Forms' own entry permission.
+     */
+    public static function canViewEntries($formId)
+    {
+        if (current_user_can('manage_options')) {
+            return true;
+        }
+
+        $acl = '\FluentForm\App\Modules\Acl\Acl';
+
+        return method_exists($acl, 'hasPermission') && $acl::hasPermission('fluentform_entries_viewer', (int)$formId);
     }
 
     public function getFields($id)
@@ -364,14 +456,18 @@ class FluentFormProvider extends BaseProvider
             );
         }
 
+        // Skipped entries are left out by the query instead of being fetched and dropped.
+        $offset = ($skipCount > 0 && $entryLimit > $skipCount) ? $skipCount : 0;
+
         $entries = $this->fetchEntries(
             intval($formId),
             -1,
-            $entryLimit,
+            $entryLimit - $offset,
             $orderBy,
             $entryStatus,
             null,
-            $wheres
+            $wheres,
+            $offset
         );
 
         remove_filter(
@@ -391,7 +487,7 @@ class FluentFormProvider extends BaseProvider
         $limit = intval($limitEntries);
 
         if ($skip > 0 || $limit > 0) {
-            $submissions = array_slice($submissions, $skip, $limit ?: null);
+            $submissions = array_slice($submissions, $skip - $offset, $limit ?: null);
         }
 
         foreach ($submissions as $key => $value) {
@@ -445,7 +541,7 @@ class FluentFormProvider extends BaseProvider
      * deprecated in Fluent Forms 6.2.0 and slated for removal.
      * Keeps the same return shape the callers already consume.
      */
-    private function fetchEntries($formId, $currentPage, $perPage, $sortBy, $entryStatus, $search, $wheres = array())
+    private function fetchEntries($formId, $currentPage, $perPage, $sortBy, $entryStatus, $search, $wheres = array(), $offset = 0)
     {
         $sortBy = strtoupper($sortBy) === 'DESC' ? 'DESC' : 'ASC';
 
@@ -490,7 +586,12 @@ class FluentFormProvider extends BaseProvider
             }
         }
 
-        $total     = $query->count();
+        $total = $query->count();
+
+        if ($offset > 0 && $perPage > 0) {
+            $query->offset($offset);
+        }
+
         $responses = $query->get();
         $responses = apply_filters('fluentform/get_raw_responses', $responses, $formId); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- intentionally fires Fluent Forms' own filter
 

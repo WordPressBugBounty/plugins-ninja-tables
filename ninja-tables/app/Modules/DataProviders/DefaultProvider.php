@@ -48,7 +48,7 @@ class DefaultProvider extends BaseProvider
         if (!$advancedQuery && !$disabledCache = ninja_tables_shouldNotCache($tableId)) {
             $cachedData = get_post_meta($tableId, '_ninja_table_cache_object', true);
             if ($cachedData) {
-                return $cachedData;
+                return static::keepColumnKeys($cachedData, $tableId);
             }
         }
 
@@ -96,11 +96,38 @@ class DefaultProvider extends BaseProvider
         // You should hook this if you need to cache your filter modifications
         $data = apply_filters('ninja_tables_get_raw_table_data', $data, $tableId);
 
+        // The cache keeps every stored value, so a later column change never leaves it stale.
         if (!$advancedQuery && !$disabledCache) {
             update_post_meta($tableId, '_ninja_table_cache_object', $data);
         }
 
-        return $data;
+        return static::keepColumnKeys($data, $tableId);
+    }
+
+    /**
+     * Row JSON keeps the values of deleted columns, so rows carry only the table's
+     * current column keys and the row id.
+     */
+    public static function keepColumnKeys($rows, $tableId)
+    {
+        if (!is_array($rows)) {
+            return $rows;
+        }
+
+        $keys = ['___id___' => true];
+        foreach ((array) ninja_table_get_table_columns($tableId, 'admin') as $column) {
+            if (isset($column['key']) && $column['key'] !== '') {
+                $keys[(string) $column['key']] = true;
+            }
+        }
+
+        foreach ($rows as $index => $row) {
+            if (is_array($row)) {
+                $rows[$index] = array_intersect_key($row, $keys);
+            }
+        }
+
+        return $rows;
     }
 
     protected function orderByJsonQuery($query, $tableId)

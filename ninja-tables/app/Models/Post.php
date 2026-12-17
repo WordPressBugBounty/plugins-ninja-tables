@@ -29,11 +29,21 @@ class Post extends Model
         $posts = Post::where('post_type', self::$cptName)
                      ->where('post_status', $postStatus)
                      ->where(function ($query) use ($args) {
-                         if (isset($args['s'])) {
-                             $query->where('post_title', 'like', '%' . $args['s'] . '%')
-                                   ->orWhere('ID', 'like', '%' . $args['s'] . '%')
-                                   ->orWhere('post_content', 'like', '%' . $args['s'] . '%');
+                         $search = isset($args['s']) ? trim((string) $args['s']) : '';
+                         if ($search === '') {
+                             return;
                          }
+                         $tableId = self::searchedTableId($search);
+                         // "#12" and a pasted shortcode name one table; a bare 12 may also be in a title
+                         if ($tableId && !ctype_digit($search)) {
+                             $query->where('ID', $tableId);
+                             return;
+                         }
+                         if ($tableId) {
+                             $query->orWhere('ID', $tableId);
+                         }
+                         $query->orWhere('post_title', 'like', '%' . $search . '%')
+                               ->orWhere('post_content', 'like', '%' . $search . '%');
                      });
 
         $source = Arr::get($args, 'source');
@@ -237,6 +247,8 @@ class Post extends Model
             '__ninja_cached_table_html',
             '__ninja_cached_table_html_policy',
             '__last_ninja_table_last_cached_time',
+            // Set by the source table's logged_in_only embeds; the copy is marked by its own.
+            \NinjaTables\App\Services\Render\LoggedInOnly::META,
         ];
         $postMetas = get_post_meta($oldPostId);
 
@@ -305,6 +317,100 @@ class Post extends Model
         }
     }
 
+    /**
+     * The table ID a Tables list search names: "#12", a shortcode such as
+     * [ninja_tables id="12"] or [ninja_table_builder id="12"], or a bare 12. 0 if none.
+     */
+    private static function searchedTableId($search)
+    {
+        if (preg_match('/^#\s*(\d+)$/', $search, $match)) {
+            return (int) $match[1];
+        }
+        // Only the table shortcodes the list shows, and only their own id attribute
+        $tags = [apply_filters('ninja_tables_shortcode_base', 'ninja_tables'), 'ninja_table_builder'];
+        if (preg_match('/^\[([a-z_]+)(\s[^\]]*)?\]?$/i', $search, $match)) {
+            if (!in_array(strtolower($match[1]), $tags, true)) {
+                return 0;
+            }
+            // Quotes may arrive slashed
+            $atts = shortcode_parse_atts(trim(stripslashes(isset($match[2]) ? $match[2] : '')));
+            $id   = is_array($atts) && isset($atts['id']) ? (string) $atts['id'] : '';
+            return ctype_digit($id) ? (int) $id : 0;
+        }
+        return ctype_digit($search) ? (int) $search : 0;
+    }
+
+    /**
+     * Row Details column layout: sets details_display on a column list (stored or about to be saved).
+     * Unknown keys and values are ignored. A layout that leaves no shown column in the table is refused:
+     * visitors open row details from the table.
+     *
+     * @param array $columns
+     * @param mixed $modes column key => '' | 'table' | 'details'
+     * @return array [columns, changed, error message or null]
+     */
+    public static function applyColumnDisplay(array $columns, $modes)
+    {
+        if (!is_array($modes) || !$modes) {
+            return [$columns, false, null];
+        }
+
+        $changed = false;
+        foreach ($columns as $index => $column) {
+            $key = is_array($column) && isset($column['key']) ? (string) $column['key'] : '';
+            if ($key === '' || !array_key_exists($key, $modes) || !in_array($modes[$key], ['', 'table', 'details'], true)) {
+                continue;
+            }
+            $columns[$index]['details_display'] = $modes[$key];
+            $changed = true;
+        }
+
+        if (!$changed) {
+            return [$columns, false, null];
+        }
+
+        $shown = $inTable = 0;
+        foreach ($columns as $column) {
+            if (!is_array($column) || Arr::get($column, 'breakpoints') === 'hidden') {
+                continue;
+            }
+            $shown++;
+            if (Arr::get($column, 'details_display') !== 'details') {
+                $inTable++;
+            }
+        }
+        if ($shown && !$inTable) {
+            return [$columns, true, __('Keep at least one column in the table.', 'ninja-tables')];
+        }
+
+        return [$columns, true, null];
+    }
+
+    /**
+     * Row Details column layout on the stored columns: only details_display changes, so a layout
+     * change never resaves other column settings or runs the column update hooks.
+     *
+     * @param mixed $modes column key => '' | 'table' | 'details'
+     * @return string|null Error message, or null when saved (or nothing applied)
+     */
+    public static function updateColumnDisplay($tableId, $modes)
+    {
+        $columns = get_post_meta($tableId, '_ninja_table_columns', true);
+        if (!is_array($columns) || ninja_table_get_data_provider($tableId) !== 'default') {
+            return null;
+        }
+
+        list($columns, $changed, $error) = static::applyColumnDisplay($columns, $modes);
+        if ($error || !$changed) {
+            return $error;
+        }
+
+        // update_post_meta() unslashes; the columns were read unslashed, so a stored backslash must survive.
+        update_post_meta($tableId, '_ninja_table_columns', wp_slash($columns));
+
+        return null;
+    }
+
     public static function updatedSettings($tableId, $rawColumns, $tablePreference)
     {
         $tableColumns             = array();
@@ -318,15 +424,12 @@ class Post extends Model
                 }
         } elseif (is_array($rawColumns) && ! empty($rawColumns)) {
             foreach ($rawColumns as $column) {
-                foreach ($column as $column_index => $column_value) {
-                    if ($provider === 'google-csv' && gettype($column_value) === 'string') {
-                        $column_value = htmlspecialchars_decode($column_value);
-                    }
-                    if (is_int($column_value)) {
-                        $column[$column_index] = intval($column_value);
-                    } else {
-                        $column[$column_index] = $column_value;
-                    }
+                if ($provider === 'google-csv' && is_array($column)) {
+                    // Sync matches sheet headers by text, so undo wp_kses's "&" -> "&amp;". Decoding
+                    // more would turn a saved "&lt;img ...&gt;" into markup. Nested arrays stay as they are.
+                    $column = array_map(function ($value) {
+                        return is_string($value) ? str_replace('&amp;', '&', $value) : $value;
+                    }, $column);
                 }
                 $tableColumns[] = $column;
             }
@@ -349,7 +452,9 @@ class Post extends Model
         if ($tablePreference && is_array($tablePreference)) {
             $tablePreference          = TableSettings::guardShortcodeOptIn($tablePreference, $tableId);
             $formattedTablePreference = ninjaTableNormalize($tablePreference);
-            update_post_meta($tableId, '_ninja_table_settings', $formattedTablePreference);
+            // update_post_meta() unslashes its value; slash it so backslashes are stored as typed
+            update_post_meta($tableId, '_ninja_table_settings', wp_slash($formattedTablePreference));
+            $formattedTablePreference = get_post_meta($tableId, '_ninja_table_settings', true);
         }
 
         ninjaTablesClearTableDataCache($tableId);

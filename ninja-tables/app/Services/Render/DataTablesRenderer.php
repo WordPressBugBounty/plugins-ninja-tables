@@ -56,7 +56,7 @@ class DataTablesRenderer extends AbstractTableRenderer
 
         $this->enqueueAssets();
 
-        $formatted_columns = $this->formatColumns($columns, $settings, $tableArray);
+        $formatted_columns = RowDetails::clientColumns($this->formatColumns($columns, $settings, $tableArray), $tableId);
 
         $enableSearch   = Arr::get($settings, 'enable_search', false);
         $globalSorting  = (bool) Arr::get($settings, 'column_sorting', false);
@@ -95,6 +95,14 @@ class DataTablesRenderer extends AbstractTableRenderer
 
         // FluentCart's and WooCommerce's cart/bulk-compare scripts read these, as on FooTable.
         $isWoo = $fromProvider && Helper::isProviderActiveAndMatches($tableArray, 'wp_woo');
+        // Review rows arrive newest first (comment date); sorting by the first column
+        // (the product image) would scramble them.
+        $isWooReviews = $fromProvider && Arr::get($tableArray, 'provider') === 'wp_woo_reviews';
+        // Custom SQL rows arrive in the query's ORDER BY; re-sorting them would reorder a LIMITed top N.
+        // An explicit "New First" keeps its first-column meaning.
+        $keepsSqlOrder = $fromProvider && Arr::get($tableArray, 'provider') === 'raw_sql'
+            && Arr::get($settings, 'default_sorting') !== 'new_first'
+            && self::sqlHasOuterOrderBy((string)get_post_meta($tableId, '_ninja_table_raw_sql_query', true));
         if ($fromProvider && Arr::get($tableArray, 'provider') === 'wp_fct') {
             $configSettings['appearance_settings'] = Arr::get(get_post_meta($tableId, '_ninja_table_fct_appearance_settings', false), 0, []);
         } elseif ($isWoo) {
@@ -116,7 +124,10 @@ class DataTablesRenderer extends AbstractTableRenderer
             Vite::enqueueStyle('footable_styles', is_rtl() ? 'css/ninjatables-public-rtl.css' : 'css/ninjatables-public.css');
         }
 
-        $lengthChange = (bool)Arr::get($settings, 'show_pager', false);
+        // Pagination Style "Load More" replaces the pager (and the length menu) with a button.
+        // Absent on existing tables, which keep page numbers.
+        $loadMore     = $pagingSettings !== false && Arr::get($settings, 'pagination_style') === 'load_more';
+        $lengthChange = !$loadMore && (bool)Arr::get($settings, 'show_pager', false);
         $perPage      = $pagingSettings ? intval($pagingSettings) : 20;
         $pageSizes    = $this->pageSizes($settings, $lengthChange, $perPage);
 
@@ -130,7 +141,8 @@ class DataTablesRenderer extends AbstractTableRenderer
             'lengthMenu'        => $pageSizes,
             'ordering'          => $globalSorting,
             // Woo rows arrive in the source's "Initial order by" order; keep it on load, as FooTable does.
-            'sorting_type'      => $isWoo ? 'manual_sort' : $sortingType,
+            // Review rows and ordered Custom SQL rows keep their order unless the admin sorts by a column.
+            'sorting_type'      => ($isWoo || (($isWooReviews || $keepsSqlOrder) && $sortingType !== 'by_column')) ? 'manual_sort' : $sortingType,
             'default_sorting'   => $defaultSorting,
             'sorting_column'    => Arr::get($settings, 'sorting_column', ''),
             'sorting_column_by' => strtolower(Arr::get($settings, 'sorting_column_by', 'asc')),
@@ -140,7 +152,27 @@ class DataTablesRenderer extends AbstractTableRenderer
                 'searchPlaceholder' => Arr::get($configSettings, 'i18n.search'),
                 'search'            => '',
             ] + TranslationService::getDataTablesLanguage(),
+            // "Showing 1 to 20 of 500 entries"; unset on existing tables = shown.
+            'show_info'         => (string) Arr::get($settings, 'show_entries_info', '1') !== '0',
         ];
+
+        if ($loadMore) {
+            $loadMoreText = trim(sanitize_text_field((string) Arr::get($settings, 'load_more_text', '')));
+
+            // Rows pile up in Load More mode, so the count reads "Showing 40 of 500 entries".
+            $dt_config['language']['info'] = TranslationService::loadMoreInfo();
+
+            $dt_config['pagination_style'] = 'load_more';
+            $dt_config['load_more_text']   = $loadMoreText !== '' ? $loadMoreText : __('Load More', 'ninja-tables');
+
+            // Optional button colours; empty or invalid keeps the theme's active-page colour.
+            foreach (['load_more_bg_color', 'load_more_text_color'] as $colorKey) {
+                $color = $this->loadMoreColor(Arr::get($settings, $colorKey));
+                if ($color !== '') {
+                    $dt_config[$colorKey] = $color;
+                }
+            }
+        }
 
         // Shortcode filter attributes: user-editable seeds travel as plain config; the static sf_* filter
         // is a locked restriction and is signed (see DataTablesRowFormatter::buildLockedFilters).
@@ -158,11 +190,30 @@ class DataTablesRenderer extends AbstractTableRenderer
             $dt_config['hide_default_filter'] = true;
         }
 
+        if ($totals = self::totalsConfig($settings, $columns)) {
+            $dt_config['totals'] = $totals;
+        }
+
+        // "Details only" columns show in the row details, never as a group heading.
+        if ($groupBy = self::groupingConfig($settings, RowDetails::publicColumns($columns, $tableId))) {
+            $dt_config['row_group'] = $groupBy;
+            // "Show Row Count" off: headings show the value only. Unset = shown.
+            if (Arr::get($settings, 'group_count') === 'no') {
+                $dt_config['row_group_count'] = false;
+            }
+        }
+
         $lockedFilters = DataTablesRowFormatter::buildLockedFilters($tableArray);
         if (!empty($lockedFilters)) {
             $lockedJson                      = wp_json_encode($lockedFilters);
             $dt_config['locked_filters']     = $lockedJson;
             $dt_config['locked_filters_sig'] = wp_hash($lockedJson);
+        }
+
+        // Custom filters on these columns are not shown: their values stay in row details.
+        $detailsOnly = RowDetails::detailsOnlyKeys($tableId, ninja_table_get_table_columns($tableId, 'public'));
+        if ($detailsOnly) {
+            $dt_config['details_only_columns'] = $detailsOnly;
         }
 
         $providerScope = $fromProvider ? DataTablesRowFormatter::buildProviderScope($tableArray) : [];
@@ -175,15 +226,34 @@ class DataTablesRenderer extends AbstractTableRenderer
                 $params['ninja_locked_filters']     = rawurlencode($dt_config['locked_filters']);
                 $params['ninja_locked_filters_sig'] = rawurlencode($dt_config['locked_filters_sig']);
             }
+            if ($isWooReviews) {
+                // Review rows are served only to a request carrying this table's signed filter.
+                $params['ninja_rows_sig'] = rawurlencode(DataTablesRowFormatter::signProviderRows($tableId, Arr::get($dt_config, 'locked_filters', '')));
+            }
             if ($providerScope) {
                 $scopeJson                          = wp_json_encode($providerScope);
                 $params['ninja_provider_scope']     = rawurlencode($scopeJson);
                 $params['ninja_provider_scope_sig'] = rawurlencode(DataTablesRowFormatter::signProviderScope($scopeJson, $tableId));
             }
+            $skipRows  = intval(Arr::get($settings, 'skip_rows', 0));
+            $limitRows = intval(Arr::get($settings, 'limit_rows', 0));
+            if ($skipRows || $limitRows) {
+                $params['skip_rows']                      = $skipRows;
+                $params['limit_rows']                     = $limitRows;
+                $params[PublicRowWindow::SIGNATURE_PARAM] = PublicRowWindow::sign($tableId, $skipRows, $limitRows);
+            }
             $dt_config['ajax_url'] = add_query_arg($params, admin_url('admin-ajax.php'));
         } elseif ($renderType === 'ajax_table') {
             $dt_config['ajax_url']           = add_query_arg(['action' => 'ninja_tables_dt_public', 'table_id' => $tableId], admin_url('admin-ajax.php'));
             $dt_config['filter_options_url'] = add_query_arg(['action' => 'ninja_tables_dt_filter_options', 'table_id' => $tableId], admin_url('admin-ajax.php'));
+        }
+
+        // A public embed of a table that also has a logged_in_only embed: the feeds need this grant.
+        $shortCodeData = Arr::get($tableArray, 'shortCodeData', []);
+        foreach (['ajax_url', 'filter_options_url'] as $urlKey) {
+            if (!empty($dt_config[$urlKey])) {
+                $dt_config[$urlKey] = LoggedInOnly::addGrant($dt_config[$urlKey], $tableId, $shortCodeData);
+            }
         }
 
         $table_vars = [
@@ -207,18 +277,22 @@ class DataTablesRenderer extends AbstractTableRenderer
 
         $table_vars = apply_filters('ninja_table_rendering_table_vars', $table_vars, $tableId, $tableArray);
 
-        // Pro's WooCommerce cart script reads these, as on FooTable.
+        // Pro's WooCommerce cart script reads this, as on FooTable.
         if ($isWoo) {
             $table_vars['wc_ajax_url'] = add_query_arg(['wc-ajax' => 'add_to_cart', 'ninja_table' => $tableId], home_url('/', 'relative'));
-            $this->printWooCartItemsOnce();
         }
 
         if ($renderType === 'legacy_table') {
             // Apply the locked filter server-side so hidden rows never reach the browser.
             $table_vars['legacy_rows'] = $fromProvider
                 ? DataTablesProviderRows::get($tableId, $settings, $lockedFilters, $providerScope)
-                : $this->legacyRows($tableId, $settings, $lockedFilters);
+                : $this->legacyRows($tableId, $settings, $lockedFilters, Arr::get($table_vars, 'editing.own_data_only') == 'yes');
         }
+
+        // Legacy rows also go into the page source, for crawlers that don't run JavaScript
+        $html_rows = $renderType === 'legacy_table'
+            ? DataTablesHtmlRows::render($table_vars['legacy_rows'], $formatted_columns, $tableId)
+            : '';
 
         $this->cssOnce($tableId, 'ninja_dt_custom_css_' . $tableId, function () use ($tableArray, $columns, $settings) {
             return CssGenerator::datatables($tableArray, $columns, $settings);
@@ -228,8 +302,78 @@ class DataTablesRenderer extends AbstractTableRenderer
 
         $this->includeView('public/datatables/ninja-datatable', compact(
             'tableId', 'table', 'columns', 'settings', 'renderType', 'instanceName',
-            'formatted_columns', 'table_vars', 'tableArray', 'tableHasColor', 'table_classes'
+            'formatted_columns', 'table_vars', 'tableArray', 'tableHasColor', 'table_classes', 'html_rows'
         ));
+    }
+
+    /**
+     * Totals Row (Appearance › Features): column key => sum|avg|min|max|count, for Number
+     * columns only. Empty when the switch is off or no column has a total.
+     */
+    public static function totalsConfig($settings, $columns)
+    {
+        // Pro feature: saved totals stay in the settings but show only while Pro is active.
+        if (!Pro::active() || Arr::get($settings, 'totals_row') !== 'yes') {
+            return [];
+        }
+
+        $picked = Arr::get($settings, 'totals_columns', []);
+        if (!is_array($picked)) {
+            return [];
+        }
+
+        $allowed = ['sum', 'avg', 'min', 'max', 'count'];
+        $totals  = [];
+        foreach ((array) $columns as $column) {
+            $key = (string) Arr::get($column, 'key', '');
+            // Hidden columns never reach the visitor, so neither does their total.
+            if ($key === '' || Arr::get($column, 'data_type') !== 'number' || Arr::get($column, 'breakpoints') === 'hidden') {
+                continue;
+            }
+            $fn = Arr::get($picked, $key);
+            if (is_string($fn) && in_array($fn, $allowed, true)) {
+                $totals[$key] = $fn;
+            }
+        }
+
+        return $totals;
+    }
+
+    /**
+     * Row Grouping (Appearance › Features): the key of the column rows are grouped by.
+     * Empty when the switch is off, Pro is inactive, or the column is gone or hidden.
+     *
+     * @param array $settings
+     * @param array $columns the table's public columns ("Details only" ones already left out)
+     * @return string
+     */
+    public static function groupingConfig($settings, $columns)
+    {
+        // Pro feature: the saved choice stays in the settings but groups only while Pro is active.
+        if (!Pro::active() || Arr::get($settings, 'row_grouping') !== 'yes') {
+            return '';
+        }
+
+        $groupBy = Arr::get($settings, 'group_by');
+        if (!is_string($groupBy) || $groupBy === '') {
+            return '';
+        }
+
+        // A hidden column's values never reach the visitor, so neither do its groups. The group
+        // column is hidden on the page, so another visible column must be left to show the rows.
+        $found   = false;
+        $visible = 0;
+        foreach ((array) $columns as $column) {
+            if (Arr::get($column, 'breakpoints') === 'hidden') {
+                continue;
+            }
+            $visible++;
+            if ((string) Arr::get($column, 'key', '') === $groupBy) {
+                $found = true;
+            }
+        }
+
+        return $found && $visible > 1 ? $groupBy : '';
     }
 
     /**
@@ -334,7 +478,7 @@ class DataTablesRenderer extends AbstractTableRenderer
             TableClasses::lightbox($settings),
             TableClasses::shared($settings),
             TableClasses::stack($settings),
-            TableClasses::customFilter(Arr::get($tableArray, 'table_id'))
+            TableClasses::customFilter(Arr::get($tableArray, 'table_id'), true)
         );
 
         if ($extra = trim(Arr::get($settings, 'extra_css_class', ''))) {
@@ -367,6 +511,8 @@ class DataTablesRenderer extends AbstractTableRenderer
 
         wp_enqueue_style('datatables_core_css', $assets . 'libs/datatables/datatables.min.css', [], NINJA_TABLES_VERSION);
         Vite::enqueueStyle('ninjatables_dt_css', 'css/ninjatables-datatables.css', ['datatables_core_css']);
+        // Theme accent colour for filter controls and the date picker (CSS variables on :root).
+        ThemeAccent::enqueue();
         wp_enqueue_script('datatables_core_js', $assets . 'libs/datatables/datatables.min.js', ['jquery'], NINJA_TABLES_VERSION, true);
         Vite::enqueueScript('ninja_dt_init', 'js/ninja-tables-datatables.js', ['datatables_core_js']);
 
@@ -394,47 +540,12 @@ class DataTablesRenderer extends AbstractTableRenderer
         wp_enqueue_script('datatables_responsive_js', $assets . 'libs/datatables/dataTables.responsive.min.js', ['datatables_core_js'], NINJA_TABLES_VERSION, true);
     }
 
-    /**
-     * The visitor's cart, read by Pro's cart bar. Once per page however many Woo tables
-     * render; skipped where WooCommerce has no cart (admin, REST, cron).
-     */
-    protected function printWooCartItemsOnce()
-    {
-        static $hooked = false;
-
-        if ($hooked) {
-            return;
-        }
-        $hooked = true;
-
-        add_action('wp_footer', function () {
-            if (function_exists('WC') && WC() && isset(WC()->cart) && WC()->cart) {
-                InlineScript::window('ninjaTableCartItems', WC()->cart->get_cart(), 'wp_footer', PHP_INT_MAX);
-            }
-        });
-    }
-
     protected function rowsVaryByViewer($tableId)
     {
-        $varies = get_post_meta($tableId, '_ninja_tables_ff_own_submission_only', true) === 'yes'
-                  || (bool) apply_filters('ninja_tables_public_force_own_only', false, $tableId);
-
-        // WP Posts "current user's posts only" (Pro query extra).
-        if (!$varies && ninja_table_get_data_provider($tableId) === 'wp-posts') {
-            $queryExtra = apply_filters('ninja_table_wp_posts_query_extra', get_post_meta($tableId, '_ninja_wp_posts_query_extra', true), $tableId);
-            $varies     = is_array($queryExtra) && Arr::get($queryExtra, 'current_user_posts') === 'true';
-        }
-
-        // Custom SQL using viewer placeholders ({current_user_id}, {user:*}, {usermeta:*}, {current_user_role}).
-        if (!$varies && ninja_table_get_data_provider($tableId) === 'raw_sql') {
-            $sql    = (string) get_post_meta($tableId, '_ninja_table_raw_sql_query', true);
-            $varies = (bool) preg_match('/\{(current_user_id|current_user_role|user:[^}]*|usermeta:[^}]*)\}/i', $sql);
-        }
-
-        return (bool) apply_filters('ninja_tables_dt_provider_rows_vary_by_viewer', $varies, $tableId);
+        return Engine::rowsVaryByViewer($tableId);
     }
 
-    protected function legacyRows($tableId, array $settings, $lockedFilters = [])
+    protected function legacyRows($tableId, array $settings, $lockedFilters = [], $ownOnly = false)
     {
         $dynamicRow = new DynamicRow($tableId);
 
@@ -442,11 +553,19 @@ class DataTablesRenderer extends AbstractTableRenderer
             return [];
         }
 
+        // Same rule as FooTable Legacy: only editable embeds are scoped, disable_edit embeds stay read-only for all.
+        if ($ownOnly && (bool) apply_filters('ninja_tables_public_force_own_only', false, $tableId)) {
+            $viewerId = get_current_user_id();
+            $dynamicRow->restrictToOwner($viewerId > 0 ? $viewerId : -1);
+        }
+
         $orderDir      = Arr::get($settings, 'default_sorting', 'new_first') === 'new_first' ? 'DESC' : 'ASC';
         $lockedFilters = is_array($lockedFilters) ? $lockedFilters : [];
         $total         = $dynamicRow->count(null, $lockedFilters);
         $rows          = $dynamicRow->getAll($total ?: 1000, 1, DynamicTableManager::COL_POSITION, $orderDir, null, $lockedFilters);
-        $columnTypeMap = DataTablesRowFormatter::buildColumnTypeMap(ninja_table_get_table_columns($tableId, 'public') ?: []);
+        $allColumns    = ninja_table_get_table_columns($tableId, 'public') ?: [];
+        $columnTypeMap = DataTablesRowFormatter::buildColumnTypeMap($allColumns);
+        $rowDetails    = RowDetails::context($tableId, $allColumns);
 
         $result            = [];
         $counter           = 0;
@@ -462,6 +581,7 @@ class DataTablesRenderer extends AbstractTableRenderer
             }
 
             $rowData                = DataTablesRowFormatter::escapeRowValues($rowData, $columnTypeMap, $shortcodesRendered);
+            $rowData                = RowDetails::applyToRow($rowData, $row->{DynamicTableManager::COL_ID}, $rowDetails, Arr::get($mapped, 'values', []));
             $rowData['DT_RowClass'] = 'ninja_table_row_' . $counter . ' nt_row_id_' . $row->{DynamicTableManager::COL_ID};
 
             if (!empty(Arr::get($mapped, 'settings', []))) {
@@ -473,6 +593,53 @@ class DataTablesRenderer extends AbstractTableRenderer
         }
 
         return $result;
+    }
+
+    /**
+     * A Load More button colour, or '' when it is not a plain #hex or numeric rgb()/rgba() value.
+     * The value is set as a CSS variable on the button, so nothing else may pass.
+     *
+     * @param mixed $color
+     * @return string
+     */
+    private function loadMoreColor($color)
+    {
+        if (!is_string($color)) {
+            return '';
+        }
+
+        $color = trim($color);
+
+        if (preg_match('/^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/', $color)) {
+            return $color;
+        }
+
+        $num = '\s*\d{1,3}(?:\.\d+)?%?\s*';
+        if (preg_match('/^rgba?\(' . $num . ',' . $num . ',' . $num . '(?:,\s*(?:\d+(?:\.\d+)?|\.\d+)%?\s*)?\)$/i', $color)) {
+            return $color;
+        }
+
+        return '';
+    }
+
+    /**
+     * Whether the outer query sorts its rows; ORDER BY inside parentheses (subqueries,
+     * window functions, GROUP_CONCAT), literals or comments does not count.
+     */
+    private static function sqlHasOuterOrderBy($sql)
+    {
+        // One left-to-right pass, so a quote inside a comment (or a comment marker inside a string) is not paired.
+        $sql = preg_replace(
+            "/'(?:[^'\\\\]|\\\\.|'')*'|\"(?:[^\"\\\\]|\\\\.|\"\")*\"|`(?:[^`]|``)*`|\\/\\*.*?\\*\\/|(?:--\\s|#)[^\\n]*/s",
+            ' ',
+            $sql
+        );
+
+        do {
+            $sql = preg_replace('/\([^()]*\)/', ' ', $sql, -1, $count);
+        } while ($count);
+
+        return (bool)preg_match('/\border\s+by\b/i', $sql);
     }
 
     protected function renderNoColumnsNotice()

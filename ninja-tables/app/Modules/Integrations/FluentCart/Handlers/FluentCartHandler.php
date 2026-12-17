@@ -12,6 +12,7 @@ use NinjaTables\App\Models\NinjaTableItem;
 use NinjaTables\App\Modules\Integrations\FluentCart\CartService;
 use NinjaTables\App\Modules\Integrations\FluentCart\ProductFormatter;
 use NinjaTables\App\Modules\Integrations\FluentCart\ProductQuery;
+use NinjaTables\Framework\Foundation\Exceptions\HttpException;
 use NinjaTables\Framework\Support\Arr;
 use FluentCart\Api\StoreSettings;
 
@@ -188,6 +189,66 @@ class FluentCartHandler
         }
 
         return $postId;
+    }
+
+    /**
+     * Column edits on a FluentCart table go through the settings route: refuse a delegated
+     * manager a new dynamic column that shows protected product meta or the product password.
+     */
+    public function guardColumnSettings($columns, $tableId = null)
+    {
+        $tableId = intval($tableId);
+        if (current_user_can('manage_options') || !$tableId || !is_array($columns)
+            || ninja_table_get_data_provider($tableId) !== 'wp_fct') {
+            return $columns;
+        }
+
+        $stored = get_post_meta($tableId, '_ninja_table_columns', true);
+        $added  = array_diff(
+            static::restrictedColumnValues($columns),
+            static::restrictedColumnValues(is_array($stored) ? $stored : [])
+        );
+
+        if ($added) {
+            // The router answers with this 403 before anything is saved.
+            throw new HttpException(
+                403,
+                __('You do not have permission to publish this content: it uses product passwords or protected product meta. Ask a site administrator to add it for you.', 'ninja-tables'),
+                'ninja_tables_fct_restricted'
+            );
+        }
+
+        return $columns;
+    }
+
+    /**
+     * The product password and protected meta that a table's dynamic columns would show,
+     * read the way ProductFormatter::handleDynamicColumn() reads them.
+     */
+    protected static function restrictedColumnValues(array $columns)
+    {
+        $restricted = [];
+
+        foreach ($columns as $column) {
+            if (!is_array($column) || Arr::get($column, 'column_type') !== 'dynamic_column') {
+                continue;
+            }
+
+            $type  = Arr::get($column, 'wp_post_custom_data_source_type');
+            $value = (string) Arr::get($column, 'wp_post_custom_data_value', '');
+
+            if ($type === 'post_meta' && $value !== '' && is_protected_meta($value, 'post')) {
+                $restricted[] = 'meta:' . $value;
+            } elseif ($type === 'shortcode' && ($parts = ProductFormatter::fieldPlaceholder($value))) {
+                if ($parts[1] === 'post' && $parts[2] === 'post_password') {
+                    $restricted[] = 'field:post_password';
+                } elseif ($parts[1] === 'postmeta' && is_protected_meta($parts[2], 'post')) {
+                    $restricted[] = 'meta:' . $parts[2];
+                }
+            }
+        }
+
+        return array_values(array_unique($restricted));
     }
 
     public function getTableSettings($table)

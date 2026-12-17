@@ -77,9 +77,13 @@ class RenderConfig
             return null;
         }
 
+        // 'flip' (rows become columns) is read by both engines (FooTable and DataTables); anything else is a card stack.
+        $mode = Arr::get($settings, 'stack_mode') === 'flip' ? 'flip' : 'card';
+
         return [
             'stackable'      => true,
             'stacks_devices' => Arr::get($settings, 'stacks_devices', []),
+            'stack_mode'     => $mode,
         ];
     }
 }

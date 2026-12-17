@@ -7,7 +7,11 @@ defined('ABSPATH') || exit;
 use NinjaTables\App\Modules\DataTables\Database\DynamicTableManager;
 use NinjaTables\App\Modules\DataTables\Models\DynamicRow;
 use NinjaTables\App\Services\Render\DataTablesProviderRows;
+use NinjaTables\App\Services\Render\DataTablesRenderer;
 use NinjaTables\App\Services\Render\DataTablesRowFormatter;
+use NinjaTables\App\Services\Render\LoggedInOnly;
+use NinjaTables\App\Services\Render\PublicRowWindow;
+use NinjaTables\App\Services\Render\RowDetails;
 use NinjaTables\App\Services\Table\Engine;
 use NinjaTables\Framework\Support\Arr;
 
@@ -40,6 +44,10 @@ class AjaxHandler
             wp_send_json([]);
         }
 
+        if (LoggedInOnly::blocks($request, $tableId)) {
+            wp_send_json([]);
+        }
+
         // Default tables are served by handleAjax(); only allow-listed providers here.
         if (!Engine::rendersFromProvider($tableId)) {
             wp_send_json([]);
@@ -47,10 +55,34 @@ class AjaxHandler
 
         try {
             $settings = ninja_table_get_table_settings($tableId, 'public');
-            $rows     = DataTablesProviderRows::get(
+            $settings = is_array($settings) ? $settings : [];
+
+            $lockedFilters = DataTablesRowFormatter::getVerifiedLockedFilters($request);
+
+            // Review tables: FooTable ones render their rows into the page with the shortcode
+            // sf_* filter applied and never use this feed. DataTables ones get rows only with
+            // the renderer's table-bound signature, so the sf_* filter can't be dropped or swapped.
+            if (ninja_table_get_data_provider($tableId) === 'wp_woo_reviews') {
+                $lockedFilters = Arr::get($settings, 'library') === Engine::DATATABLES
+                    ? DataTablesRowFormatter::getSignedProviderRowsFilters($request, $tableId)
+                    : null;
+                if ($lockedFilters === null) {
+                    wp_send_json([]);
+                }
+            }
+
+            // The shortcode's skip/limit window is trusted only with the renderer's signature.
+            $skip  = intval(Arr::get($request, 'skip_rows', 0));
+            $limit = intval(Arr::get($request, 'limit_rows', 0));
+            if (($skip || $limit) && PublicRowWindow::isSigned($request, $tableId, $skip, $limit)) {
+                $settings['skip_rows']  = max(0, $skip);
+                $settings['limit_rows'] = $limit;
+            }
+
+            $rows = DataTablesProviderRows::get(
                 $tableId,
-                is_array($settings) ? $settings : [],
-                DataTablesRowFormatter::getVerifiedLockedFilters($request),
+                $settings,
+                $lockedFilters,
                 DataTablesRowFormatter::getVerifiedProviderScope($request, $tableId)
             );
 
@@ -83,13 +115,20 @@ class AjaxHandler
             wp_send_json($emptyResponse);
         }
 
+        if (LoggedInOnly::blocks($request, $tableId)) {
+            wp_send_json($emptyResponse);
+        }
+
         try {
-            $start  = intval(Arr::get($request, 'start', 0));
+            $start  = max(0, intval(Arr::get($request, 'start', 0)));
             $length = intval(Arr::get($request, 'length', 20));
+            $maxAll = apply_filters('ninja_tables_dt_max_length_all', 10000);
 
             // DataTables sends length=-1 when paging is disabled (meaning "all rows")
             if ($length < 1) {
-                $length = apply_filters('ninja_tables_dt_max_length_all', 10000);
+                $length = $maxAll;
+            } elseif ($length > $maxAll) {
+                $length = min($length, $this->maxLength($tableId, $maxAll));
             }
 
             $search = substr(sanitize_text_field(Arr::get($request, 'search.value', '')), 0, 200);
@@ -107,9 +146,7 @@ class AjaxHandler
             // raw from the client. Restricts the whole dataset, so it also drives
             // recordsTotal (the "unfiltered" universe for this shortcode instance).
             $lockedFilters = DataTablesRowFormatter::getVerifiedLockedFilters($request);
-            $allFilters    = array_merge($lockedFilters, $customFilters);
 
-            $orderColIdx = intval(Arr::get($request, 'order.0.column', 0));
             $orderDirRaw = strtoupper(sanitize_text_field(Arr::get($request, 'order.0.dir', 'asc')));
             $orderDir    = ($orderDirRaw === 'DESC') ? 'DESC' : 'ASC';
 
@@ -118,27 +155,29 @@ class AjaxHandler
                 wp_send_json($emptyResponse);
             }
 
-            $visibleColumns = array_values(array_filter($tableColumns, function ($col) {
+            $rowDetails = RowDetails::context($tableId, $tableColumns);
+
+            // Same columns as the browser, so order indexes match.
+            $visibleColumns = array_values(array_filter(RowDetails::publicColumns($tableColumns, $tableId), function ($col) {
                 return Arr::get($col, 'breakpoints') !== 'hidden';
             }));
 
-            $orderByColumn = DynamicTableManager::COL_POSITION;
-            $requestedColName = sanitize_text_field(Arr::get($request, "columns.{$orderColIdx}.name", ''));
-            if ($requestedColName && $requestedColName !== '____editing____' && $requestedColName !== '____responsive_toggle____') {
-                foreach ($visibleColumns as $col) {
-                    if (Arr::get($col, 'key') === $requestedColName) {
-                        $isSortable = Arr::get($col, 'unsortable') !== 'yes';
-                        if ($isSortable) {
-                            $orderByColumn = $requestedColName;
-                        }
-                        break;
-                    }
-                }
-            } elseif (isset($visibleColumns[$orderColIdx])) {
-                $col = $visibleColumns[$orderColIdx];
-                $isSortable = Arr::get($col, 'unsortable') !== 'yes';
-                if ($isSortable) {
-                    $orderByColumn = Arr::get($col, 'key');
+            $orderByColumn = self::orderColumn($request, 0, $visibleColumns, 0) ?: DynamicTableManager::COL_POSITION;
+
+            // Row Grouping sends the group column first and the visitor's sort second.
+            $thenByColumn = null;
+            $thenDir      = 'ASC';
+            $groupBy      = self::requestedGroup($request, $tableId, RowDetails::publicColumns($tableColumns, $tableId));
+            if ($groupBy !== '') {
+                // The group column always comes first, even when visitors can't sort by it.
+                $orderByColumn = $groupBy;
+                $orderDir      = 'ASC';
+                $thenByColumn  = self::orderColumn($request, 1, $visibleColumns);
+                $thenDir      = strtoupper(sanitize_text_field(Arr::get($request, 'order.1.dir', 'asc'))) === 'DESC' ? 'DESC' : 'ASC';
+                if (!$thenByColumn) {
+                    // No sort of its own (manual order): rows keep the table's order within a group.
+                    $thenByColumn = DynamicTableManager::COL_POSITION;
+                    $thenDir      = 'ASC';
                 }
             }
 
@@ -146,6 +185,20 @@ class AjaxHandler
 
             if (!$dynamicRow->tableExists()) {
                 wp_send_json($emptyResponse);
+            }
+
+            // "Details only" values stay out of the visitor's search and filters.
+            $dynamicRow->hideColumns(RowDetails::detailsOnlyKeys($tableId, $tableColumns))
+                ->allowFilterColumns(array_column($tableColumns, 'key'));
+            $customFilters = $dynamicRow->withoutHiddenColumns($customFilters);
+            $allFilters    = array_merge($lockedFilters, $customFilters);
+
+            // "Search in" picker: column keys the visitor ticked. Only matched against the
+            // table's own filterable columns inside DynamicRow; anything else is ignored.
+            $searchIn = Arr::get($request, 'search_in', '');
+            if (is_string($searchIn) && $searchIn !== '') {
+                $searchInKeys = array_slice(array_filter(array_map('sanitize_text_field', explode(',', $searchIn))), 0, 100);
+                $dynamicRow->setSearchColumns($searchInKeys);
             }
 
             // A table set to "own data only" must scope the public feed to the
@@ -168,7 +221,17 @@ class AjaxHandler
 
             $page    = ($start / max($length, 1)) + 1;
             $orderBy = $dynamicRow->getTableManager()->sanitizeColumnName($orderByColumn);
-            $rows    = $dynamicRow->getAll($length, $page, $orderBy, $orderDir, $search ?: null, $allFilters);
+            $thenBy  = $thenByColumn ? $dynamicRow->getTableManager()->sanitizeColumnName($thenByColumn) : null;
+            $rows    = $dynamicRow->getAll($length, $page, $orderBy, $orderDir, $search ?: null, $allFilters, $thenBy, $thenDir);
+
+            // Row Grouping: each row's group and how many matching rows (on any page) it holds.
+            $groups = ['keys' => [], 'counts' => []];
+            if ($groupBy !== '') {
+                $rowIds = array_map(function ($row) {
+                    return $row->{DynamicTableManager::COL_ID};
+                }, $rows);
+                $groups = $dynamicRow->groupsOf($groupBy, $rowIds, $search ?: null, $allFilters);
+            }
 
             $columnTypeMap = DataTablesRowFormatter::buildColumnTypeMap($tableColumns);
 
@@ -188,26 +251,135 @@ class AjaxHandler
                 $rowData = DataTablesRowFormatter::escapeRowValues($rowData, $columnTypeMap, $shortcodesRendered);
 
                 $colId = DynamicTableManager::COL_ID;
+                $rowData = RowDetails::applyToRow($rowData, $row->{$colId}, $rowDetails, Arr::get($mapped, 'values', []));
                 $rowData['DT_RowClass'] = 'ninja_table_row_' . $counter . ' nt_row_id_' . $row->{$colId};
 
                 if (!empty(Arr::get($mapped, 'settings', []))) {
                     $rowData['___row_settings___'] = Arr::get($mapped, 'settings', []);
                 }
 
+                if ($groupBy !== '') {
+                    $rowData['___group_key___'] = (string) Arr::get($groups['keys'], (int) $row->{$colId}, '');
+                }
+
                 $data[] = $rowData;
                 $counter++;
             }
 
-            wp_send_json([
+            $response = [
                 'draw'            => $draw,
                 'recordsTotal'    => $recordsTotal,
                 'recordsFiltered' => $recordsFiltered,
                 'data'            => $data,
-            ]);
+            ];
+
+            if ($groupBy !== '') {
+                $response['nt_group_counts'] = (object) $groups['counts'];
+            }
+
+            // Totals Row: totals over every matching row, not just this page.
+            $totals = self::requestedTotals($request, $tableId, RowDetails::publicColumns($tableColumns, $tableId));
+            if ($totals) {
+                $aggregate = $dynamicRow->aggregate($totals, $search ?: null, $allFilters);
+                $response['nt_totals']          = $aggregate['totals'];
+                $response['nt_totals_decimals'] = $aggregate['decimals'];
+            }
+
+            wp_send_json($response);
         } catch (\Throwable $e) {
             wp_send_json($emptyResponse);
         }
         // phpcs:enable WordPress.Security.NonceVerification.Recommended
+    }
+
+    /**
+     * The totals for this request: the saved Totals Row settings. A table admin's request
+     * may carry its own choice (nt_totals) so the editor preview shows unsaved changes;
+     * either way totalsConfig() keeps only Numeric, visible columns, known functions, and Pro.
+     *
+     * @param array $request
+     * @param int   $tableId
+     * @param array $columns the table's public columns
+     * @return array column key => function
+     */
+    public static function requestedTotals($request, $tableId, $columns)
+    {
+        $settings = ninja_table_get_table_settings($tableId, 'public');
+        $settings = is_array($settings) ? $settings : [];
+
+        $sent = Arr::get($request, 'nt_totals');
+        if (is_string($sent) && $sent !== '' && ninja_table_admin_role()) {
+            $choice = json_decode(wp_unslash($sent), true);
+            if (is_array($choice)) {
+                $settings['totals_row']     = 'yes';
+                $settings['totals_columns'] = $choice;
+            }
+        }
+
+        return DataTablesRenderer::totalsConfig($settings, $columns);
+    }
+
+    /**
+     * The column key the request orders by at position $i (DataTables' order[$i]), when it is a
+     * visible, sortable column of the table; null otherwise.
+     *
+     * @param array $request
+     * @param int   $i
+     * @param array $visibleColumns the columns the browser shows, in the same order
+     * @param int|null $default     the column index used when the request sends no order[$i]
+     * @return string|null
+     */
+    protected static function orderColumn($request, $i, $visibleColumns, $default = null)
+    {
+        $idx = Arr::get($request, "order.{$i}.column", $default);
+        if ($idx === null || $idx === '') {
+            return null;
+        }
+        $idx  = intval($idx);
+        $name = sanitize_text_field(Arr::get($request, "columns.{$idx}.name", ''));
+
+        if ($name) {
+            if ($name === '____editing____' || $name === '____responsive_toggle____') {
+                return null;
+            }
+            foreach ($visibleColumns as $col) {
+                if (Arr::get($col, 'key') === $name) {
+                    return Arr::get($col, 'unsortable') !== 'yes' ? $name : null;
+                }
+            }
+
+            return null;
+        }
+
+        if (isset($visibleColumns[$idx]) && Arr::get($visibleColumns[$idx], 'unsortable') !== 'yes') {
+            return Arr::get($visibleColumns[$idx], 'key');
+        }
+
+        return null;
+    }
+
+    /**
+     * The column this request groups rows by: the saved Row Grouping settings. A table admin's
+     * request may carry its own choice (nt_group, '' for off) so the editor preview shows unsaved changes;
+     * either way groupingConfig() keeps only a visible column of the table, and Pro.
+     *
+     * @param array $request
+     * @param int   $tableId
+     * @param array $columns the table's public columns
+     * @return string the column key, or '' when rows are not grouped
+     */
+    public static function requestedGroup($request, $tableId, $columns)
+    {
+        $settings = ninja_table_get_table_settings($tableId, 'public');
+        $settings = is_array($settings) ? $settings : [];
+
+        $sent = Arr::get($request, 'nt_group');
+        if (is_string($sent) && ninja_table_admin_role()) {
+            $settings['row_grouping'] = $sent !== '' ? 'yes' : 'no';
+            $settings['group_by']     = sanitize_text_field(wp_unslash($sent));
+        }
+
+        return DataTablesRenderer::groupingConfig($settings, $columns);
     }
 
     /**
@@ -226,6 +398,10 @@ class AjaxHandler
 
         $post = get_post($tableId);
         if (!$post || $post->post_type !== 'ninja-table' || $post->post_status !== 'publish') {
+            wp_send_json(['options' => []]);
+        }
+
+        if (LoggedInOnly::blocks($request, $tableId)) {
             wp_send_json(['options' => []]);
         }
 
@@ -251,6 +427,13 @@ class AjaxHandler
                     }
                 }
             }
+            // "Details only" values stay out of the options, the search and the visitor's filters.
+            $publicColumns  = ninja_table_get_table_columns($tableId, 'public');
+            $hiddenColumns  = RowDetails::detailsOnlyKeys($tableId, $publicColumns);
+            $allowedColumns = array_diff($allowedColumns, $hiddenColumns);
+            $dynamicRow     = (new DynamicRow($tableId))->hideColumns($hiddenColumns)
+                ->allowFilterColumns(array_column((array) $publicColumns, 'key'));
+
             // Deduplicate so a request repeating one column can't force repeated
             // identical DISTINCT scans (and can't vary the cache key by ordering).
             $columns = array_values(array_unique(array_intersect($columns, $allowedColumns)));
@@ -262,7 +445,7 @@ class AjaxHandler
             if (!empty($ninjaFilters)) {
                 $decoded = json_decode(wp_unslash($ninjaFilters), true);
                 if (is_array($decoded)) {
-                    $customFilters = $decoded;
+                    $customFilters = $dynamicRow->withoutHiddenColumns($decoded);
                 }
             }
 
@@ -301,7 +484,6 @@ class AjaxHandler
                 }
             }
 
-            $dynamicRow = new DynamicRow($tableId);
             if (!$dynamicRow->tableExists()) {
                 wp_send_json(['options' => []]);
             }
@@ -325,5 +507,25 @@ class AjaxHandler
         } catch (\Throwable $e) {
             wp_send_json(['options' => []]);
         }
+    }
+
+    /**
+     * Largest page a visitor may request: the "all rows" bound, or a size the table's
+     * length menu offers when that is larger (same sizes as DataTablesRenderer::pageSizes()).
+     */
+    protected function maxLength($tableId, $maxAll)
+    {
+        $settings = ninja_table_get_table_settings($tableId, 'public');
+        $raw      = Arr::get($settings, 'paze_sizes', '');
+        $sizes    = is_string($raw) && $raw !== '' ? array_filter(array_map('intval', explode(',', $raw))) : [];
+
+        if (!$sizes) {
+            $sizes = [10, 20, 50, 100];
+        }
+
+        $sizes[] = intval(Arr::get($settings, 'perPage', 20));
+        $sizes[] = intval($maxAll);
+
+        return max($sizes);
     }
 }

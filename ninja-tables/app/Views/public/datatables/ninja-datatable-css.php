@@ -6,6 +6,15 @@
     }
 <?php endif; ?>
 
+<?php // Border width: only above the stylesheets' 1px; hidden borders stay hidden. ?>
+<?php if(!empty($borderWidth) && $borderWidth > 1): ?>
+    <?php echo esc_attr($css_parent_prefix); ?>:not(.dt_hide_all_borders):not(.hide_all_borders) <?php echo esc_attr($css_prefix); ?>,
+    <?php echo esc_attr($css_parent_prefix); ?>:not(.dt_hide_all_borders):not(.hide_all_borders) <?php echo esc_attr($css_prefix); ?> > thead > tr > th,
+    <?php echo esc_attr($css_parent_prefix); ?>:not(.dt_hide_all_borders):not(.hide_all_borders) <?php echo esc_attr($css_prefix); ?> > tbody > tr > td {
+    border-width: <?php echo intval($borderWidth); ?>px;
+    }
+<?php endif; ?>
+
 <?php if($colors): ?>
 
     /* Table body colors — whole table */
@@ -45,6 +54,12 @@
     background-color: <?php echo esc_attr($colors['table_header_color_primary']); ?> !important;
     color: <?php echo esc_attr($colors['table_color_header_secondary']); ?> !important;
     }
+    <?php // Not !important, so a per-column text colour still wins. ?>
+    <?php if($colors['table_header_color_primary'] && !$colors['table_color_header_secondary']): ?>
+        <?php echo esc_attr($css_prefix); ?> thead tr th {
+        color: inherit;
+        }
+    <?php endif; ?>
     <?php // Header border colour follows the "Bordered table" toggle (dt_bordered). ?>
     <?php if(!empty($hasBorderedClass) && $colors['table_color_header_border']): ?>
         <?php echo esc_attr($css_prefix); ?>:not(.hide_all_borders) thead tr th {
@@ -130,6 +145,11 @@
     <?php echo esc_attr($css_parent_prefix); ?> .dataTables_paginate .paginate_button.current {
     background-color: <?php echo esc_attr($colors['table_footer_active']); ?> !important;
     }
+    <?php if (!empty($colors['table_footer_active'])): ?>
+        <?php echo esc_attr($css_parent_prefix); ?> {
+        --nt-dt-loading: <?php echo esc_attr($colors['table_footer_active']); ?>;
+        }
+    <?php endif; ?>
     <?php if($colors['table_footer_border']): ?>
         <?php echo esc_attr($css_parent_prefix); ?> .ninja-dt-bottom {
         border-color: <?php echo esc_attr($colors['table_footer_border']); ?> !important;

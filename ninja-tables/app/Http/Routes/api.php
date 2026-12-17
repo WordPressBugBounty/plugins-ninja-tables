@@ -29,6 +29,7 @@ $router->prefix('tables')->group(function ($router) {
     $router->post('/', [TablesController::class, 'store']);
     $router->post('/dismiss-fluent-suggest', [TablesController::class, 'dismissFluentSuggest']);
     $router->post('/dismiss-welcome-banner', [TablesController::class, 'dismissWelcomeBanner']);
+    $router->post('/skip-onboarding', [TablesController::class, 'skipOnboarding']);
     // Email opt-in and usage sharing (OptinCard.vue); OptinController checks manage_options
     $router->post('/optin', [OptinController::class, 'subscribe']);
     $router->post('/optin/usage', [OptinController::class, 'saveUsage']);

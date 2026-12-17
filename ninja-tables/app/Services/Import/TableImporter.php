@@ -6,6 +6,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
+use NinjaTables\App\Helper\ColumnHelper;
 use NinjaTables\App\Http\Controllers\TableBuilderController;
 use NinjaTables\App\Support\Csv;
 use NinjaTables\App\Support\Sanitize;
@@ -71,12 +72,32 @@ class TableImporter
         $tableId = $this->createTable();
         $content = json_decode(file_get_contents($this->uploadedFilePath()), true);
 
-        $reversed = array_reverse($content);
-        $header   = array_keys(array_pop($reversed));
-        $header   = array_combine($header, $header);
+        // Every key any object carries is a column, so objects with different fields lose nothing.
+        $names = [];
+        foreach ($content as $row) {
+            foreach (is_array($row) ? array_keys($row) : [] as $name) {
+                $names[(string)$name] = $name;
+            }
+        }
+        // Raw JSON keys can hold markup; slug them like CSV headers and keep the text as the name.
+        $header    = ninja_table_format_header(array_values($names));
+        $keyByName = array_combine(array_keys($names), array_keys($header));
+
+        $rows = [];
+        foreach ($content as $row) {
+            if (!is_array($row) || !$row) {
+                continue;
+            }
+            $mapped = array_fill_keys(array_keys($header), null);
+            foreach ($row as $name => $value) {
+                $mapped[$keyByName[(string)$name]] = $value;
+            }
+            $rows[] = $mapped;
+        }
 
         $this->storeTableConfigWhenImporting($tableId, $header, $renderEngine);
-        $this->writeIndexedRows($tableId, $renderEngine, array_keys($header), $content);
+        // Already keyed: writeIndexedRows() would read a numeric first key as a positional row.
+        (new RowWriter($tableId, $renderEngine === 'datatables' ? Engine::DATATABLES : Engine::FOOTABLE))->insert($rows);
 
         return $this->created($tableId);
     }
@@ -120,6 +141,58 @@ class TableImporter
             throw new ImportException(['message' => __('This file contains a Custom SQL table. You do not have permission to import it.', 'ninja-tables')], 403, true);
         }
 
+        // A raw-SQL table's query runs verbatim on every data fetch, anonymous ones included, so the
+        // file must never carry a non-SELECT. Pro validates it (filter below) before anything is stored;
+        // checked before createTable so a refused import leaves no post. With no validator hooked (Pro
+        // older than 5.5.4), a site administrator keeps the query as before; anyone else is refused.
+        $rawSqlMetas = [];
+        $fileMetas   = (array) Arr::get($content, 'metas', []);
+        if ($this->setsUpRawSql($fileMetas)) {
+            $sqlKeys = array_flip(['_ninja_table_raw_sql_query', '_ninja_tables_sql_connection_type', '_ninja_tables_sql_connection_details']);
+            // MySQL matches meta keys case-insensitively: take these keys out under any casing.
+            $sqlInput = [];
+            foreach ($fileMetas as $metaKey => $metaValue) {
+                $lowerKey = strtolower((string) $metaKey);
+                if (isset($sqlKeys[$lowerKey])) {
+                    $sqlInput[$lowerKey] = $metaValue;
+                    unset($fileMetas[$metaKey]);
+                }
+            }
+            $content['metas'] = $fileMetas;
+
+            $validated = apply_filters('ninja_tables_import_raw_sql_metas', null, $sqlInput);
+            if (is_wp_error($validated)) {
+                // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- message is JSON payload for the Vue app, not HTML output
+                throw new ImportException(['message' => $validated->get_error_message()], 422, true);
+            }
+            if (is_array($validated)) {
+                $rawSqlMetas = array_intersect_key($validated, $sqlKeys);
+            } elseif (current_user_can('manage_options')) {
+                $rawSqlMetas = $sqlInput;
+            } else {
+                // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- message is JSON payload for the Vue app, not HTML output
+                throw new ImportException(['message' => __('This file contains a Custom SQL table. Importing it needs Ninja Tables Pro 5.5.4 or newer. Update Ninja Tables Pro, or ask a site administrator to import it.', 'ninja-tables')], 422, true);
+            }
+        }
+
+        // A form table publishes that form's entries: only admins may set one up from a file.
+        foreach ((array) Arr::get($content, 'metas', []) as $metaKey => $metaValue) {
+            if (strtolower((string) $metaKey) === '_ninja_tables_data_provider' && is_string($metaValue)
+                && in_array(strtolower(trim(wp_unslash($metaValue))), ['fluent-form', 'gravity-form', 'ninja-form', 'wp-forms'], true)
+                && !current_user_can('manage_options')) {
+                // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- message is JSON payload for the Vue app, not HTML output
+                throw new ImportException(['message' => __('This file contains a form entries table. You do not have permission to import it.', 'ninja-tables')], 403, true);
+            }
+
+            // A WP Posts table's query can publish drafts, hidden post types and protected meta.
+            if (strtolower((string) $metaKey) === '_ninja_tables_data_provider' && is_string($metaValue)
+                && strtolower(trim(wp_unslash($metaValue))) === 'wp-posts'
+                && !current_user_can('manage_options')) {
+                // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- message is JSON payload for the Vue app, not HTML output
+                throw new ImportException(['message' => __('This file contains a WP Posts table. You do not have permission to import it. Ask a site administrator to import it.', 'ninja-tables')], 403, true);
+            }
+        }
+
         $tableId = $this->createTable([
             'post_title'   => Sanitizer::ksesPost($content['post']['post_title']),
             'post_content' => wp_kses_post($content['post']['post_content']),
@@ -142,6 +215,7 @@ class TableImporter
             '__ninja_cached_table_html',
             '__ninja_cached_table_html_policy',
             '__last_ninja_table_last_cached_time',
+            \NinjaTables\App\Services\Render\LoggedInOnly::META,
         ];
 
         foreach ($content['metas'] as $metaKey => $metaValue) {
@@ -162,6 +236,22 @@ class TableImporter
             if (strtolower($metaKey) === '_ninja_table_builder_table_settings') {
                 $metaValue = $this->keepStoredCustomJs($tableId, $metaValue);
             }
+            if (strtolower($metaKey) === '_ninja_table_frontedit_pref' && !ninjaTablesCanUnfilteredHTML() && is_array($metaValue)) {
+                // Judge what will be stored: update_post_meta() unslashes, so clean the unslashed prefs
+                // against the stored columns (a file's "h\tml" is stored as "html"), then slash again.
+                $storedColumns = (array) get_post_meta($tableId, '_ninja_table_columns', true);
+                $metaValue     = wp_slash($this->cleanFrontEditPref(wp_unslash($metaValue), $storedColumns));
+            }
+            if (in_array(strtolower($metaKey), ['_ninja_custom_table_buttons', '_ninja_table_custom_filters'], true) && !ninjaTablesCanUnfilteredHTML()) {
+                // Button labels and filter placeholders are inserted as HTML: clean them like their
+                // editor saves do. Same unslash/slash round trip as the front-edit prefs above.
+                $metaValue = wp_slash($this->cleanButtonsOrFilters(strtolower($metaKey), wp_unslash($metaValue)));
+            }
+            update_post_meta($tableId, $metaKey, $metaValue);
+        }
+
+        // Stored only after Pro validated them as read-only SELECT; the generic loop skipped these keys.
+        foreach ($rawSqlMetas as $metaKey => $metaValue) {
             update_post_meta($tableId, $metaKey, $metaValue);
         }
 
@@ -269,7 +359,7 @@ class TableImporter
         foreach ($header as $key => $name) {
             // keep in sync with BaseAdapter::initTableConfiguration(); a missing
             // data_type leaves JS consumers with an undefined column type
-            $columns[] = ['key' => $key, 'name' => $name, 'breakpoints' => '', 'data_type' => 'text'];
+            $columns[] = ['key' => $key, 'name' => ColumnHelper::safeName($name), 'breakpoints' => '', 'data_type' => 'text'];
         }
 
         if ($renderEngine === 'datatables') {
@@ -320,6 +410,12 @@ class TableImporter
         global $wpdb;
         $tableName = $wpdb->prefix . ninja_tables_db_table_name();
 
+        // Same style allowlist as the row editor, so cleaned cells keep display/opacity/visibility.
+        // Registered once here: each call adds another safe_style_css filter.
+        if (!ninjaTablesCanUnfilteredHTML()) {
+            ninja_tables_allowed_css_properties();
+        }
+
         foreach ($originalRows as $row) {
             if (!is_array($row)) {
                 continue;
@@ -344,9 +440,106 @@ class TableImporter
             $columns['settings'] = $settings;
         }
 
-        $columns['value'] = wp_json_encode(Arr::get($row, 'value', []), JSON_UNESCAPED_UNICODE);
+        $value = Arr::get($row, 'value', []);
+        // Cells are served as HTML: without unfiltered_html, clean them like the row editor does.
+        if (!ninjaTablesCanUnfilteredHTML()) {
+            $value = $this->cleanCellValue($value);
+        }
+        $columns['value'] = wp_json_encode($value, JSON_UNESCAPED_UNICODE);
 
         return $columns;
+    }
+
+    /**
+     * wp_kses() on every string, at any depth. Unlike ninja_tables_sanitize_array() this keeps
+     * null, numbers and booleans as they are, so a restored row keeps its exported types.
+     */
+    private function cleanCellValue($value)
+    {
+        if (is_array($value)) {
+            return array_map([$this, 'cleanCellValue'], $value);
+        }
+
+        return is_string($value) ? wp_kses($value, ninja_tables_allowed_html_tags()) : $value;
+    }
+
+    /**
+     * Front-end editing prefs from a file, cleaned like Pro's own save and render: button labels
+     * are inserted as HTML, and HTML-column defaults load into the editor's TinyMCE. Plain
+     * defaults are filled with .val() and stay as typed. Covers Pro versions that serve them raw.
+     */
+    private function cleanFrontEditPref(array $pref, array $columns)
+    {
+        if (isset($pref['appearance_settings'])) {
+            $pref['appearance_settings'] = $this->cleanLabels($pref['appearance_settings']);
+        }
+
+        if (isset($pref['default_values']) && is_array($pref['default_values'])) {
+            $types = [];
+            foreach ($columns as $column) {
+                if (is_array($column) && isset($column['key'])) {
+                    $types[$column['key']] = isset($column['data_type']) ? $column['data_type'] : '';
+                }
+            }
+            foreach ($pref['default_values'] as $key => $value) {
+                if (!isset($types[$key]) || $types[$key] === 'html') {
+                    $pref['default_values'][$key] = $this->cleanCellValue($value);
+                }
+            }
+        }
+
+        return $pref;
+    }
+
+    /**
+     * Table buttons are cleaned like SettingsController::updateButtonSettings() (wp_kses with the
+     * table tags and styles). Only strings change: numbers, booleans and nulls keep their type.
+     * Of a custom filter only the placeholder is cleaned (sanitize_text_field, like Pro's filter
+     * save): SumoSelect inserts it as HTML. Titles, option labels and values are inserted as text,
+     * and values and titles are matched against rows and URLs, so they are kept as imported.
+     */
+    private function cleanButtonsOrFilters($metaKey, $value)
+    {
+        if ($metaKey === '_ninja_custom_table_buttons') {
+            ninja_tables_allowed_css_properties();
+            $allowedTags = ninja_tables_allowed_html_tags();
+
+            return $this->mapStrings($value, function ($string) use ($allowedTags) {
+                return wp_kses($string, $allowedTags);
+            });
+        }
+
+        if (is_array($value)) {
+            foreach ($value as $key => $filter) {
+                if (is_array($filter) && isset($filter['placeholder']) && is_string($filter['placeholder'])) {
+                    $value[$key]['placeholder'] = sanitize_text_field($filter['placeholder']);
+                }
+            }
+        }
+
+        return $value;
+    }
+
+    private function mapStrings($value, callable $clean)
+    {
+        if (is_array($value)) {
+            foreach ($value as $key => $item) {
+                $value[$key] = $this->mapStrings($item, $clean);
+            }
+
+            return $value;
+        }
+
+        return is_string($value) ? $clean($value) : $value;
+    }
+
+    private function cleanLabels($value)
+    {
+        if (is_array($value)) {
+            return array_map([$this, 'cleanLabels'], $value);
+        }
+
+        return is_string($value) ? wp_kses_post($value) : $value;
     }
 
     /**

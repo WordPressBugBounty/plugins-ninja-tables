@@ -6,6 +6,15 @@
     }
 <?php endif;?>
 
+<?php // Border width: only above the stylesheets' 1px; hidden borders stay hidden. ?>
+<?php if(!empty($borderWidth) && $borderWidth > 1): ?>
+    <?php echo esc_attr($css_prefix); ?>:not(.hide_all_borders),
+    <?php echo esc_attr($css_prefix); ?>:not(.hide_all_borders) > thead > tr > th,
+    <?php echo esc_attr($css_prefix); ?>:not(.hide_all_borders) > tbody > tr > th,
+    <?php echo esc_attr($css_prefix); ?>:not(.hide_all_borders) > tbody > tr > td {
+    border-width: <?php echo intval($borderWidth); ?>px;
+    }
+<?php endif; ?>
 <?php if($colors): ?>
 
     <?php echo esc_attr($css_prefix);?> tbody tr td span.fooicon-plus:before {
@@ -62,11 +71,11 @@
         <?php if(!isset($colors['table_color_border']) || !$colors['table_color_border']) : ?>
             <?php echo esc_attr($css_prefix); ?>:not(.hide_all_borders) tr.footable-header th:first-child,
             <?php echo esc_attr($css_prefix); ?>:not(.hide_all_borders) tbody tr th:first-child {
-            border-left: 1px solid <?php echo esc_attr($colors['table_color_header_border']); ?>;
+            border-left: <?php echo intval(!empty($borderWidth) ? $borderWidth : 1); ?>px solid <?php echo esc_attr($colors['table_color_header_border']); ?>;
             }
             <?php echo esc_attr($css_prefix); ?>:not(.hide_all_borders) tr.footable-header th:last-child,
             <?php echo esc_attr($css_prefix); ?>:not(.hide_all_borders) tbody tr th:last-child {
-            border-right: 1px solid <?php echo esc_attr($colors['table_color_header_border']); ?>;
+            border-right: <?php echo intval(!empty($borderWidth) ? $borderWidth : 1); ?>px solid <?php echo esc_attr($colors['table_color_header_border']); ?>;
             }
         <?php endif; ?>
     <?php endif; ?>
@@ -76,7 +85,7 @@
         border-color: <?php echo esc_attr($colors['table_color_border']); ?> !important;
         }
         <?php echo esc_attr($css_prefix); ?>:not(.hide_all_borders) tbody tr:last-child td {
-        border-bottom: 1px solid <?php echo esc_attr($colors['table_color_border']); ?> !important;
+        border-bottom: <?php echo intval(!empty($borderWidth) ? $borderWidth : 1); ?>px solid <?php echo esc_attr($colors['table_color_border']); ?> !important;
         }
     <?php endif; ?>
     <?php echo esc_attr($css_prefix); ?> tbody tr:hover {

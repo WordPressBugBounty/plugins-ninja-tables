@@ -41,5 +41,6 @@ class FluentCartIntegration extends BaseIntegration
         $app->addFilter('ninja_tables_get_table_data_wp_fct', [FluentCartHandler::class, 'getTableData'], 10, 4);
         $app->addFilter('ninja_tables_get_table_wp_fct', [FluentCartHandler::class, 'getTableSettings'], 10, 2);
         $app->addFilter('ninja_tables_fetching_table_rows_wp_fct', [FluentCartHandler::class, 'fetchData'], 10, 6);
+        $app->addFilter('ninja_tables_before_update_settings', [FluentCartHandler::class, 'guardColumnSettings'], 10, 2);
     }
 }

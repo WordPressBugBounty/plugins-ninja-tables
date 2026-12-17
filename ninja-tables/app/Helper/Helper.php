@@ -44,8 +44,8 @@ class Helper
         return true;
     }
 
-    // esc_url() prepends http:// to scheme-less values, breaking slug/relative links
-    // (e.g. Google Sheets columns storing slugs). Only escape values with a scheme.
+    // esc_url() turns bare slugs into http:// URLs (e.g. Google Sheets slug columns), so only
+    // values with a scheme or a leading // go through it; encode the rest so it cannot leave an href.
     public static function sanitizeLinkValue($value)
     {
         if (!is_string($value)) {
@@ -62,6 +62,10 @@ class Helper
             return esc_url($trimmed);
         }
 
-        return wp_kses_bad_protocol($trimmed, wp_allowed_protocols());
+        return str_replace(
+            ['"', "'", '<', '>'],
+            ['%22', '%27', '%3C', '%3E'],
+            wp_kses_bad_protocol($trimmed, wp_allowed_protocols())
+        );
     }
 }

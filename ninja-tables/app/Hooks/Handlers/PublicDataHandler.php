@@ -10,10 +10,14 @@ use NinjaTables\App\App;
 use NinjaTables\App\Services\Render\AbstractTableRenderer;
 use NinjaTables\App\Services\Render\CssGenerator;
 use NinjaTables\App\Services\Render\DataTablesRenderer;
+use NinjaTables\App\Services\Render\DataTablesProviderRows;
 use NinjaTables\App\Services\Render\FooTableRenderer;
 use NinjaTables\App\Services\Render\InlineScript;
+use NinjaTables\App\Services\Render\LoggedInOnly;
+use NinjaTables\App\Services\Render\RowDetails;
 use NinjaTables\App\Services\Vite;
 use NinjaTables\App\Models\NinjaTableItem;
+use NinjaTables\App\Modules\DataProviders\DefaultProvider;
 use NinjaTables\App\Modules\DataProviders\NinjaFooTable;
 use NinjaTables\App\Modules\DataTables\Handlers\PublicRenderer;
 use NinjaTables\Framework\Support\Arr;
@@ -27,6 +31,7 @@ class PublicDataHandler
         add_action('elementor/preview/enqueue_scripts', [$this, 'enqueueElementorPreviewAssets']);
         add_action('ninja_tables-render-table-footable', [$this, 'runFooTable']);
         add_action('ninja_tables_inside_table_render', [$this, 'renderTableInsideTable'], 10, 2);
+        add_action('ninja_tables_row_details_formulas', [$this, 'enqueueRowDetailFormulas']);
     }
 
     public function runFooTable($tableArray)
@@ -240,7 +245,8 @@ class PublicDataHandler
             if (!$rowData) {
                 return '';
             }
-            $data = json_decode($rowData->value, true);
+            $data = DefaultProvider::keepColumnKeys([(array) json_decode($rowData->value, true)], $id);
+            $data = DataTablesProviderRows::escapeFooTableRows($id, $data)[0];
             if (isset($data[$column])) {
                 $value = $data[$column];
                 if (is_array($value)) {
@@ -266,6 +272,8 @@ class PublicDataHandler
 
         $tableColumns = ninja_table_get_table_columns($id, 'public');
         $data = ninjaTablesGetTablesDataByID($id, $tableColumns, $tableSettings['default_sorting'], false, 1, $row - 1);
+
+        $data = DataTablesProviderRows::escapeFooTableRows($id, $data, $tableColumns);
 
         if ($data) {
             $data = $data[0];
@@ -352,16 +360,27 @@ class PublicDataHandler
         $tableInstance = 'ninja_table_builder_instance_' . count($tableBuilderInstances);
         $tableBuilderInstances[] = $tableInstance;
 
+        // The Elementor editor renders each widget in its own request, where the counter restarts
+        // and wp_footer never runs: use a unique name and print the config with the table.
+        $inEditor = InlineScript::inElementorEditor();
+        if ($inEditor) {
+            $tableInstance .= '_' . wp_rand();
+        }
+
         $ninja_table_builder_html = get_post_meta($table->ID, '_ninja_table_builder_table_html', true);
         $ninja_table_builder_table_data = get_post_meta($table->ID, '_ninja_table_builder_table_data', true);
         $ninja_table_builder_setting = get_post_meta($table->ID, '_ninja_table_builder_table_settings', true);
         $ninja_table_builder_responsive = get_post_meta($table->ID, '_ninja_table_builder_table_responsive', true);
         
-        InlineScript::window($tableInstance, [
+        $builderConfig = [
             'tableId'    => absint($table_id),
             'responsive' => $ninja_table_builder_responsive,
             'settings'   => $ninja_table_builder_setting,
-        ]);
+        ];
+
+        if (!$inEditor) {
+            InlineScript::window($tableInstance, $builderConfig);
+        }
 
         $html = do_shortcode($ninja_table_builder_html);
         $this->enqueueNinjaTableBuilderScript();
@@ -370,13 +389,15 @@ class PublicDataHandler
 
         $app = App::getInstance();
 
-        return $app->view->make('public/drag-and-drop-html', [
+        $output = $app->view->make('public/drag-and-drop-html', [
             'ninja_table_builder_html' => $html,
             'table_data'               => $ninja_table_builder_table_data,
             'setting'                  => $ninja_table_builder_setting,
             'table_id'                 => $table_id,
             'ntb_instance'             => $tableInstance
         ]);
+
+        return $inEditor ? InlineScript::tag($tableInstance, $builderConfig) . $output : $output;
     }
 
     public function enqueueNinjaTableScript()
@@ -416,6 +437,9 @@ class PublicDataHandler
                 $dataTables = new DataTablesRenderer();
                 $dataTables->enqueueAssets();
                 $dataTables->enqueueResponsiveAssets();
+            }),
+            'builder'    => $this->takeEnqueued(function () {
+                $this->enqueueNinjaTableBuilderScript();
             }),
         ];
 
@@ -495,13 +519,18 @@ class PublicDataHandler
             return ['error' => 'not_published'];
         }
 
+        // Before Pro's filter, which hides a logged_in_only embed from logged-out visitors.
+        if (LoggedInOnly::requiredBy($shortCodeData)) {
+            LoggedInOnly::mark($table_id);
+        }
+
         $tableSettings = ninja_table_get_table_settings($table_id, 'public');
 
         $tableSettings = apply_filters(
             'ninja_tables_rendering_table_settings', $tableSettings, $shortCodeData, $table
         );
 
-        $tableColumns = ninja_table_get_table_columns($table_id, 'public');
+        $tableColumns = RowDetails::publicColumns(ninja_table_get_table_columns($table_id, 'public'), $table_id);
 
         if (!$tableSettings || !$tableColumns) {
             return ['error' => 'no_columns'];
@@ -534,6 +563,19 @@ class PublicDataHandler
     {
         Vite::enqueueScript('ninja_table_builder_js', 'js/ninja-table-builder-public.js', ['jquery']);
         Vite::enqueueStyle('ninja_table_builder_style', 'css/ninja-table-builder-public.css');
+    }
+
+    /**
+     * Pro row detail pages: calculates formula values with the table's formula parser.
+     */
+    public function enqueueRowDetailFormulas()
+    {
+        $deps = ['moment'];
+        if (wp_script_is('formula-parser', 'registered')) {
+            $deps[] = 'formula-parser';
+        }
+
+        Vite::enqueueScript('ninja_tables_row_details', 'js/ninja-tables-row-details.js', $deps);
     }
 
     public function renderTableInsideTable($table, $tableVars)

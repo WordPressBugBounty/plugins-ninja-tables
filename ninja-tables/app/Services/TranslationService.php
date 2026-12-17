@@ -18,7 +18,53 @@ class TranslationService
             'toggle_row_details' => __('Toggle row details', 'ninja-tables'),
             'select_month'       => __('Select Month', 'ninja-tables'),
             'select_year'        => __('Select Year', 'ninja-tables'),
+            'swipe_more_columns' => __('Swipe to see more columns', 'ninja-tables'),
+            'load_more'          => __('Load More', 'ninja-tables'),
+            // Totals Row footer
+            'total'              => __('Total', 'ninja-tables'),
+            'total_avg'          => __('Average', 'ninja-tables'),
+            'total_min'          => __('Lowest', 'ninja-tables'),
+            'total_max'          => __('Highest', 'ninja-tables'),
+            'total_count'        => __('Count', 'ninja-tables'),
+            // Row Grouping heading: "Furniture  3 items"
+            /* translators: %s: number of rows in a group (one row) */
+            'group_count_one'    => __('%s item', 'ninja-tables'),
+            /* translators: %s: number of rows in a group (more than one) */
+            'group_count_many'   => __('%s items', 'ninja-tables'),
+            /* translators: Row Grouping heading for rows whose grouped cell is empty */
+            'group_empty'        => __('(empty)', 'ninja-tables'),
+            // Filter bar (custom filters, "Filter bar" layout)
+            'filter_all'             => __('All', 'ninja-tables'),
+            'filter_clear'           => __('Clear', 'ninja-tables'),
+            'filter_done'            => __('Done', 'ninja-tables'),
+            'filter_clear_all'       => __('Clear all', 'ninja-tables'),
+            'filter_clear_filters'   => __('Clear filters', 'ninja-tables'),
+            'filter_find'            => __('Find…', 'ninja-tables'),
+            'filter_loading'         => __('Loading…', 'ninja-tables'),
+            'filter_no_options'      => __('No options', 'ninja-tables'),
+            /* translators: %s: number of picked options */
+            'filter_selected'        => __('%s selected', 'ninja-tables'),
+            /* translators: 1: rows shown, 2: rows in the table */
+            'filter_results'         => __('%1$s of %2$s results', 'ninja-tables'),
+            /* translators: %s: filter name */
+            'filter_remove'          => __('Remove %s filter', 'ninja-tables'),
+            'filter_min'             => __('Min', 'ninja-tables'),
+            'filter_max'             => __('Max', 'ninja-tables'),
+            'filter_from'            => __('From', 'ninja-tables'),
+            'filter_to'              => __('To', 'ninja-tables'),
+            'filter_search_chip'     => __('Search', 'ninja-tables'),
+            'filter_no_results'      => __('No results match your filters', 'ninja-tables'),
+            'filter_no_results_hint' => __('Try removing a filter, or start over.', 'ninja-tables'),
         ];
+    }
+
+    /**
+     * The entries info in Load More mode ("Showing 40 of 500 entries"), for both engines.
+     */
+    public static function loadMoreInfo()
+    {
+        /* translators: _END_ and _TOTAL_ are DataTables placeholders; keep them as they are. */
+        return __('Showing _END_ of _TOTAL_ entries', 'ninja-tables');
     }
 
     /**

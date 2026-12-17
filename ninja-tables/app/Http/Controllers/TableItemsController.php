@@ -86,7 +86,12 @@ class TableItemsController extends Controller
         $tableId = intval($id);
 
         if (Engine::isDataTables($tableId)) {
-            $result = ItemsHandler::store($tableId, $request->all());
+            // The route's {id} (the table id) is merged into all() as 'id'; the row id
+            // must come from the body only, or an id-less insert 404s as an update.
+            $params       = $request->all();
+            $params['id'] = $request->post('id');
+
+            $result = ItemsHandler::store($tableId, $params);
 
             if (!$result['success']) {
                 $this->json(['message' => $result['message']], $result['message'] === __('Row not found.', 'ninja-tables') ? 404 : 400);

@@ -21,6 +21,50 @@ class AdminMenuHandler
         add_action('admin_menu', [$this, 'add']);
         add_action('admin_enqueue_scripts', [$this, 'enqueueAssets']);
         add_action('admin_head', [$this, 'printThemeClass']);
+        add_action('admin_init', [$this, 'maybeOpenOnboarding']);
+    }
+
+    /**
+     * First visit to Ninja Tables after activation opens #/onboarding, once per site
+     * and only while the site has no tables (as FluentCart does). Never redirects
+     * from other admin screens, so activating the plugin keeps you on Plugins.
+     */
+    public function maybeOpenOnboarding()
+    {
+        $page = Sanitizer::sanitizeTextField(Arr::get($_GET, 'page')); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+        if ($page !== 'ninja_tables' || wp_doing_ajax() || is_network_admin() || !get_option('ninja_tables_do_activation_redirect')) {
+            return;
+        }
+
+        $url = $this->onboardingRedirectUrl();
+        if ($url) {
+            wp_safe_redirect($url);
+            exit;
+        }
+    }
+
+    /**
+     * Consumes the activation flag; the onboarding URL when this visit should open it.
+     *
+     * @return string|null
+     */
+    public function onboardingRedirectUrl()
+    {
+        delete_option('ninja_tables_do_activation_redirect');
+
+        if (get_option('ninja_tables_onboarding_shown') || !current_user_can(ninja_table_admin_role())) {
+            return null;
+        }
+        update_option('ninja_tables_onboarding_shown', time(), false);
+
+        // Reactivating on a site that already has tables never opens setup
+        $counts = (array) wp_count_posts('ninja-table');
+        unset($counts['auto-draft']);
+        if (array_sum(array_map('intval', $counts)) > 0) {
+            return null;
+        }
+
+        return admin_url('admin.php?page=ninja_tables#/onboarding');
     }
 
     public function add()
@@ -391,6 +435,7 @@ JS;
             'optin'                    => $optinState,
             'is_upgrade_install'       => $installAudience === 'upgrade',
             'welcome_banner_dismissed' => (bool) get_option('ninja_tables_welcome_banner_dismissed'),
+            'onboarding_skipped'       => (bool) get_option('ninja_tables_onboarding_skipped'),
             'show_review_dialog'       => $reviewOptinStatus,
             'current_user_name'        => $currentUser->display_name,
             'isInstalled'              => $isInstalled,
@@ -407,8 +452,14 @@ JS;
             // Pro versions with a frontend Excel button return true; older Pro would draw
             // the button with no click handler, so the setting stays hidden for them.
             'hasXlsxFrontendButton'    => (bool) apply_filters('ninja_tables_frontend_xlsx_button_supported', false),
+            // Same for the DataTables Copy button: only Pro versions with its click handler offer it.
+            'hasCopyFrontendButton'    => (bool) apply_filters('ninja_tables_frontend_copy_button_supported', false),
+            // Pro versions that render "Same row as search" and the Export menu report support.
+            'hasButtonLayoutOptions'   => (bool) apply_filters('ninja_tables_frontend_button_layout_supported', false),
             'isFluentFormUpdated'      => $isFluentFromUpdated,
             'hasAdvancedFilters'       => class_exists('NinjaTablesPro\App\Hooks\Handlers\CustomFilterHandler'),
+            // Pro versions that skip their classic controls on "Filter bar" FooTable tables.
+            'hasFooTableFilterBar'     => (bool) apply_filters('ninja_tables_footable_filter_bar_supported', false),
             'hasSortable'              => Pro::sortable(),
             'ace_path_url'             => $assets . "libs/ace",
             'upgradeGuide'             => 'https://wpmanageninja.com/r/docs/ninja-tables/how-to-install-and-upgrade/#upgrade',
